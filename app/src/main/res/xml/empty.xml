@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<media-compat xmlns:android="http://schemas.android.com/apk/res/android">
+    <compatibility android:versionCode="1" android:name="android:versionName" />
+    <media-session android:tag="MusicSession" />
+</media-compat>

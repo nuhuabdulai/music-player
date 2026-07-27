@@ -1,0 +1,148 @@
+package com.polymath.musicplayer
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import kotlinx.coroutines.*
+import java.net.HttpURLConnection
+import java.net.URL
+
+object ServerConfig {
+    private var resolvedUrl: String? = null
+    private const val PREFS_NAME = "server_config"
+    private const val KEY_CUSTOM_URL = "custom_server_url"
+
+    private val PERMANENT_URL = "https://finisher-coke-oppose.ngrok-free.dev"
+
+    private val RENDER_URL = "https://dhapes-music-server.onrender.com"
+
+    private val localCandidates = listOf(
+        "127.0.0.1",
+        "192.168.0.148"
+    )
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    fun registerNetworkCallback(context: Context) {
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val request = NetworkRequest.Builder().build()
+            networkCallback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    CrashLogger.log("ServerConfig", extra = "Network available, re-resolving...")
+                    resolvedUrl = null
+                }
+                override fun onLost(network: Network) {
+                    CrashLogger.log("ServerConfig", extra = "Network lost")
+                }
+            }
+            cm.registerNetworkCallback(request, networkCallback!!)
+        } catch (e: Exception) {
+            CrashLogger.log("ServerConfig", extra = "Failed to register network callback: ${e.message}")
+        }
+    }
+
+    fun getCustomUrl(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val url = prefs.getString(KEY_CUSTOM_URL, null)
+        return if (url.isNullOrBlank()) null else url.trimEnd('/')
+    }
+
+    fun setCustomUrl(context: Context, url: String?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_CUSTOM_URL, url).apply()
+        resolvedUrl = null
+    }
+
+    suspend fun getBaseUrl(context: Context): String {
+        resolvedUrl?.let { return it }
+
+        CrashLogger.log("ServerConfig", extra = "Starting server resolution...")
+
+        // 1. Try custom URL first
+        getCustomUrl(context)?.let { custom ->
+            CrashLogger.log("ServerConfig", extra = "Trying custom URL: $custom")
+            if (isServerAlive(custom)) {
+                resolvedUrl = custom
+                CrashLogger.log("ServerConfig", extra = "Custom URL alive: $custom")
+                return custom
+            }
+            CrashLogger.log("ServerConfig", extra = "Custom URL dead: $custom")
+        }
+
+        // 2. Try permanent ngrok URL (works from anywhere with internet)
+        CrashLogger.log("ServerConfig", extra = "Trying permanent ngrok: $PERMANENT_URL")
+        if (isServerAlive(PERMANENT_URL)) {
+            resolvedUrl = PERMANENT_URL
+            CrashLogger.log("ServerConfig", extra = "Permanent ngrok alive: $PERMANENT_URL")
+            return PERMANENT_URL
+        }
+        CrashLogger.log("ServerConfig", extra = "Permanent ngrok dead")
+
+        // 3. Try Render (metadata/search/lyrics/Drive/AI music - streaming may fail on cloud IPs)
+        CrashLogger.log("ServerConfig", extra = "Trying Render: $RENDER_URL")
+        if (isServerAlive(RENDER_URL)) {
+            resolvedUrl = RENDER_URL
+            CrashLogger.log("ServerConfig", extra = "Render alive: $RENDER_URL")
+            return RENDER_URL
+        }
+        CrashLogger.log("ServerConfig", extra = "Render dead")
+
+        // 4. Try local candidates (faster when on same network, e.g. USB ADB reverse)
+        CrashLogger.log("ServerConfig", extra = "Trying local candidates: $localCandidates")
+        val localDeferred = localCandidates.map { host ->
+            CoroutineScope(Dispatchers.IO).async {
+                val url = "http://$host:3847"
+                try {
+                    if (isServerAlive(url)) {
+                        CrashLogger.log("ServerConfig", extra = "Local alive: $host")
+                        url
+                    } else {
+                        CrashLogger.log("ServerConfig", extra = "Local dead: $host")
+                        null
+                    }
+                } catch (e: Exception) {
+                    CrashLogger.log("ServerConfig", extra = "Local failed: $host - ${e.message}")
+                    null
+                }
+            }
+        }
+
+        for (d in localDeferred) {
+            val result = d.await()
+            if (result != null) {
+                resolvedUrl = result
+                CrashLogger.log("ServerConfig", extra = "Using local: $result")
+                return result
+            }
+        }
+
+        // 5. Last resort: hardcoded localhost (only works with USB ADB reverse)
+        val fallback = "http://127.0.0.1:3847"
+        CrashLogger.log("ServerConfig", extra = "All failed, last resort: $fallback")
+        resolvedUrl = fallback
+        return fallback
+    }
+
+    private fun isServerAlive(url: String): Boolean {
+        return try {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 3000
+            conn.readTimeout = 3000
+            conn.requestMethod = "HEAD"
+            conn.instanceFollowRedirects = false
+            if (url.contains("ngrok")) {
+                conn.setRequestProperty("ngrok-skip-browser-warning", "true")
+            }
+            val code = try { conn.responseCode } catch (_: Exception) { -1 }
+            conn.disconnect()
+            code in 200..599
+        } catch (_: Exception) { false }
+    }
+
+    fun invalidate() { resolvedUrl = null }
+
+    fun baseUrl(): String = resolvedUrl ?: PERMANENT_URL
+}

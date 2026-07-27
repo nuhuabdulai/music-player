@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@color/card_background"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="14dp">
+
+    <!-- Top row: icon + count + total size -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:src="@drawable/ic_download"
+            android:contentDescription="Download"
+            android:layout_marginEnd="8dp"
+            android:alpha="0.8" />
+
+        <TextView
+            android:id="@+id/downloadsCount"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="0 songs"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/downloadsSize"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0 MB"
+            android:textColor="@color/green_accent"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+    </LinearLayout>
+
+    <!-- Storage info -->
+    <TextView
+        android:id="@+id/storageUsed"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="of 0 GB device storage"
+        android:textColor="@color/text_muted"
+        android:textSize="11sp"
+        android:layout_marginTop="4dp" />
+
+    <!-- Storage bar -->
+    <ProgressBar
+        android:id="@+id/storageBar"
+        style="@android:style/Widget.ProgressBar.Horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:layout_marginTop="8dp"
+        android:max="100"
+        android:progress="0"
+        android:progressTint="@color/green_accent"
+        android:progressBackgroundTint="#2A2A2A" />
+
+    <!-- Play All / Shuffle All buttons -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="12dp"
+        android:gravity="center">
+
+        <TextView
+            android:id="@+id/playAllBtn"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_play_all_btn"
+            android:gravity="center"
+            android:text="Play All"
+            android:textColor="@android:color/white"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:drawableStart="@drawable/ic_play"
+            android:drawablePadding="6dp"
+            android:drawableTint="@android:color/white" />
+
+        <TextView
+            android:id="@+id/shuffleAllBtn"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_shuffle_all_btn"
+            android:gravity="center"
+            android:text="Shuffle All"
+            android:textColor="@color/green_accent"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:drawableStart="@drawable/ic_shuffle"
+            android:drawablePadding="6dp"
+            android:drawableTint="@color/green_accent" />
+
+    </LinearLayout>
+
+    <!-- Select mode bar -->
+    <LinearLayout
+        android:id="@+id/selectBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:visibility="gone">
+
+        <CheckBox
+            android:id="@+id/selectAllCheck"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:buttonTint="@color/green_accent" />
+
+        <TextView
+            android:id="@+id/selectCount"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="0 selected"
+            android:textColor="@color/text_muted"
+            android:textSize="12sp"
+            android:layout_marginStart="4dp" />
+
+        <TextView
+            android:id="@+id/deleteSelectedBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:background="@drawable/bg_download_delete"
+            android:gravity="center"
+            android:paddingHorizontal="16dp"
+            android:text="Delete"
+            android:textColor="@color/error_red"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/cancelSelectBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:text="Cancel"
+            android:textColor="@color/text_muted"
+            android:textSize="12sp"
+            android:layout_marginStart="8dp" />
+
+    </LinearLayout>
+
+</LinearLayout>

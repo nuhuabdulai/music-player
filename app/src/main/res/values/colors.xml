@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="green_primary">#1B4332</color>
+    <color name="green_dark">#0D1117</color>
+    <color name="green_accent">#10B981</color>
+    <color name="green_light">#34D399</color>
+    <color name="green_surface">#0A1A0F</color>
+    <color name="background_dark">#080C0A</color>
+    <color name="card_background">#111111</color>
+    <color name="card_background_elevated">#1A1A1A</color>
+    <color name="surface_light">#1E1E1E</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#B3B3B3</color>
+    <color name="text_muted">#727272</color>
+    <color name="text_dim">#404040</color>
+    <color name="error_red">#EF4444</color>
+    <color name="mini_player_bg">#111118</color>
+    <color name="bottom_nav_bg">#090909</color>
+
+    <!-- Premium accent colors -->
+    <color name="green_gradient_start">#10B981</color>
+    <color name="green_gradient_end">#059669</color>
+    <color name="search_bar_bg">#1A1F1C</color>
+    <color name="search_bar_stroke">#2A322E</color>
+    <color name="hero_card_bg">#10B981</color>
+    <color name="hero_card_dark">#0D6B4D</color>
+    <color name="section_header_text">#A0AEC0</color>
+    <color name="quick_action_bg">#111916</color>
+    <color name="quick_action_stroke">#1C2E22</color>
+    <color name="mini_player_bar_bg">#111118</color>
+    <color name="mini_player_bar_stroke">#1E222E</color>
+    <color name="bottom_nav_active">#10B981</color>
+    <color name="bottom_nav_inactive">#525252</color>
+    <color name="song_card_bg">#141414</color>
+    <color name="song_card_ripple">#1C1C1C</color>
+    <color name="mood_chip_bg">#151D18</color>
+    <color name="mood_chip_stroke">#1E3326</color>
+    <color name="divider_color">#1A1A1A</color>
+    <color name="glow_green">#2010B981</color>
+
+    <!-- Additional layout colors -->
+    <color name="toolbar_bg">#132E1C</color>
+    <color name="slider_track_inactive">#333333</color>
+    <color name="green_file_size">#4CAF50</color>
+    <color name="overlay_dark">#88000000</color>
+    <color name="offline_banner_text">#FFB74D</color>
+    <color name="offline_banner_bg">#2D1B00</color>
+
+    <!-- Mini player enhanced colors -->
+    <color name="mini_player_favorite">#EF4444</color>
+    <color name="mini_player_favorite_off">#525252</color>
+    <color name="mini_player_controls">#B3B3B3</color>
+    <color name="mini_player_controls_active">#FFFFFF</color>
+    <color name="mini_player_progress_bg">#2A2A2A</color>
+    <color name="mini_player_progress_played">#10B981</color>
+    <color name="mini_player_progress_buffered">#1A3326</color>
+    <color name="mini_player_art_border">#1E222E</color>
+</resources>
