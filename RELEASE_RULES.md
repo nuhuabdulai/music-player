@@ -16,17 +16,26 @@ The always-on server (`dhope-server@192.168.0.242`, serves ngrok + updater) runs
    current release number, STOP, wrong tree.
 3. **Always bump `versionCode` by +1** (updater ignores anything <= installed).
    Keep the versionName scheme `1.xx` in step with it.
-4. **Sign every build with `keystore/dhopes-music.jks`** (already wired for debug +
-   release via `signingConfigs.stable`). Never ship an APK signed with any other key —
-   phones will reject it or demand a reinstall that wipes data.
+4. **Sign every build with the release keystore (`dhopes-music.jks`).** The keystore
+   binary and its passwords are NO LONGER in git (removed for security). Create
+   `keystore.properties` from `keystore.properties.example` on the build machine
+   (or set `DHOPES_*` env vars) — same `.jks` file as before, so signatures and the
+   pinned `sigSha256` stay valid. Never commit the keystore or passwords again;
+   never ship an APK signed with any other key — phones will reject it or demand a
+   reinstall that wipes data.
 5. **Before publishing, diff feature surface against the installed base APK:**
    ```
    aapt2 dump resources <new>.apk | grep -oE 'layout/[a-z_0-9]+' | sort -u > new.txt
    # (same for old apk) then: comm -23 old.txt new.txt
    ```
    Anything listed = a removed screen/feature → stop and investigate.
-6. **Never change server resolution to localhost-only fallbacks** — phones must
-   resolve: custom URL → ngrok → Render → LAN → (USB reverse last).
+6. **Server resolution order (since security-fixes-v50): custom URL → Render →
+   ngrok → LAN → (USB reverse last).** The self-hosted ngrok tunnel is a fallback
+   only — it depends on one home machine staying online and must not be the primary
+   production backend. CAVEAT: YouTube streaming can fail via cloud IPs, so if
+   friends report broken playback after this change, flip Render/ngrok back or add
+   per-endpoint routing (streaming → ngrok/LAN, metadata → Render). Never reduce
+   resolution to localhost-only fallbacks.
 7. **Publish checklist (do ALL, in order):**
    - [ ] `adb install -r` succeeds on a real phone (signature + versionCode check)
    - [ ] App launches; test AI DJ chat, search, streaming, downloads, favorites
