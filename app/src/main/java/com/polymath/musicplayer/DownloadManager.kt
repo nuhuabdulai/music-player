@@ -33,7 +33,12 @@ object OfflineDownloadManager {
     fun removeDownloadListener(l: DownloadListener) { listeners.remove(l) }
 
     private val httpClient: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16   // parallel download segments
+        }
         OkHttpClient.Builder()
+            .dispatcher(dispatcher)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.MINUTES)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -164,7 +169,23 @@ object OfflineDownloadManager {
         val maxRetries = 3
         var lastException: Exception? = null
 
-        // Strategy 1: Try server proxy first (fast, bypasses YouTube throttling)
+        // Strategy 1: PARALLEL segmented download straight from source (fastest)
+        try {
+            val directUrl = resolveAudioUrl(context, videoId, song)
+            val outputFile = File(getDownloadDir(context), "$videoId.mp3")
+            val tmpFile = File(getDownloadDir(context), "$videoId.download")
+            CrashLogger.log("DownloadManager", extra = "Trying segmented download")
+            state?.progress = 10
+            notifyProgress(videoId, 10)
+
+            val success = downloadFileSegmented(context, videoId, directUrl, state, outputFile, tmpFile)
+            if (success) return
+        } catch (e: Exception) {
+            CrashLogger.log("DownloadManager", extra = "Segmented download failed: ${e.message}, trying proxy")
+            lastException = e
+        }
+
+        // Strategy 2: server proxy (single stream, bypasses YouTube throttling)
         try {
             val proxyUrl = "https://dhapes-music-server.onrender.com/download-proxy?id=$videoId"
             CrashLogger.log("DownloadManager", extra = "Trying proxy download: $proxyUrl")
@@ -208,6 +229,115 @@ object OfflineDownloadManager {
             }
         }
         throw lastException ?: Exception("Download failed")
+    }
+
+    /**
+     * Multi-connection download: splits the file into up to 8 ranges fetched
+     * in parallel, then assembles them. Falls back to single-stream when the
+     * server doesn't support ranges. Typical speedup: 4-8x.
+     */
+    private suspend fun downloadFileSegmented(
+        context: Context, videoId: String, audioUrl: String,
+        state: DownloadState?, outputFile: File, tmpFile: File
+    ): Boolean {
+        return withContext(Dispatchers.IO) {
+            try {
+                val authHeader: Pair<String, String>? = if (audioUrl.contains("googleapis.com")) {
+                    GDriveTokenManager.getAccessToken(context)?.let { "Authorization" to "Bearer $it" }
+                } else null
+
+                // Probe: does the source support ranges, and how big is it?
+                val probeReq = Request.Builder().url(audioUrl)
+                    .header("Range", "bytes=0-1")
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36")
+                    .apply { authHeader?.let { header(it.first, it.second) } }
+                    .build()
+                val total: Long = httpClient.newCall(probeReq).execute().use { resp ->
+                    if (resp.code != 206) return@use -1L
+                    resp.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1L
+                }
+                if (total < 200_000L) return@withContext false
+
+                val segmentCount = minOf(8, maxOf(2, (total / (512L * 1024L)).toInt()))
+                val segSize = total / segmentCount
+                val bounds = (0 until segmentCount).map { i ->
+                    val start = i * segSize
+                    val end = if (i == segmentCount - 1) total - 1 else start + segSize - 1
+                    Triple(i, start, end)
+                }
+                val partFiles = bounds.map { (i, _, _) ->
+                    File(getDownloadDir(context), "$videoId.part$i")
+                }
+                val read = java.util.concurrent.atomic.AtomicLong(0L)
+                val lastNotify = java.util.concurrent.atomic.AtomicLong(0L)
+
+                kotlinx.coroutines.coroutineScope {
+                    bounds.forEach { (i, start, end) ->
+                        launch {
+                            val req = Request.Builder().url(audioUrl)
+                                .header("Range", "bytes=$start-$end")
+                                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36")
+                                .apply { authHeader?.let { header(it.first, it.second) } }
+                                .build()
+                            httpClient.newCall(req).execute().use { r ->
+                                if (r.code != 206) throw Exception("Segment $i: HTTP ${r.code}")
+                                val expected = end - start + 1
+                                val body = r.body ?: throw Exception("Segment $i: empty body")
+                                body.byteStream().use { input ->
+                                    java.io.FileOutputStream(partFiles[i]).use { out ->
+                                        val buf = ByteArray(128 * 1024)
+                                        var segRead = 0L
+                                        var n: Int
+                                        while (input.read(buf).also { n = it } != -1) {
+                                            out.write(buf, 0, n)
+                                            segRead += n
+                                            val done = read.addAndGet(n.toLong())
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastNotify.get() > 400) {
+                                                lastNotify.set(now)
+                                                val p = 15 + ((done * 80) / total).toInt().coerceIn(0, 95)
+                                                if (p > (state?.progress ?: 0)) {
+                                                    state?.progress = p
+                                                    notifyProgress(videoId, p)
+                                                }
+                                            }
+                                        }
+                                        if (segRead != expected) {
+                                            throw Exception("Segment $i incomplete: $segRead/$expected")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // assemble parts in order
+                tmpFile.outputStream().use { out ->
+                    partFiles.forEach { pf -> pf.inputStream().use { it.copyTo(out, 128 * 1024) } }
+                }
+                partFiles.forEach { it.delete() }
+
+                val size = tmpFile.length()
+                if (size < total * 99 / 100 || size < 10_000L) {
+                    tmpFile.delete()
+                    CrashLogger.log("DownloadManager", extra = "Segmented size mismatch: $size / $total")
+                    return@withContext false
+                }
+                tmpFile.renameTo(outputFile)
+                CrashLogger.log("DownloadManager", extra = "Segmented download OK: $size bytes in $segmentCount parts")
+                true
+            } catch (e: Exception) {
+                CrashLogger.log("DownloadManager", extra = "Segmented failed: ${e.message}")
+                val parts = getDownloadDir(context).listFiles()
+                if (parts != null) {
+                    for (pf in parts) {
+                        if (pf.name.startsWith(videoId + ".part")) pf.delete()
+                    }
+                }
+                false
+            }
+        }
     }
 
     private suspend fun downloadFile(context: Context, videoId: String, audioUrl: String, state: DownloadState?, resumeFrom: Long = 0L): Boolean {

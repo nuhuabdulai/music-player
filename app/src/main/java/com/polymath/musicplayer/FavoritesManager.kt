@@ -36,6 +36,7 @@ object FavoritesManager {
             isNowFavorite = true
         }
         saveFavorites(context, songs)
+        SyncManager.schedulePush(context)
         listeners.forEach { it.onFavoriteChanged(song.id, isNowFavorite) }
         return isNowFavorite
     }
@@ -60,6 +61,7 @@ object FavoritesManager {
         val songs = getFavorites(context).toMutableList()
         songs.removeAll { it.id == songId }
         saveFavorites(context, songs)
+        SyncManager.schedulePush(context)
         listeners.forEach { it.onFavoriteChanged(songId, false) }
     }
 }

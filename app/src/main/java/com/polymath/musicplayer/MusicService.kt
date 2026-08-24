@@ -6,21 +6,25 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Binder
+import com.polymath.musicplayer.model.OnlineSong
 import android.os.Build
 import android.os.IBinder
 import android.provider.MediaStore
+import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import java.util.Random
 
-class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.OnAudioFocusChangeListener {
+class MusicService : Service(), AudioManager.OnAudioFocusChangeListener, PlayerState.Listener {
 
     private val binder = MusicBinder()
-    private var mediaPlayer: MediaPlayer? = null
+    private var player: ExoPlayer? = null
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var mediaSession: MediaSessionCompat? = null
@@ -28,10 +32,15 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
     val songs = mutableListOf<Song>()
     var currentIndex = -1
         private set
-    var isShuffle = false
-        private set
-    var repeatMode = 0  // 0=off, 1=all, 2=one
-        private set
+
+    val isShuffle: Boolean
+        get() = player?.shuffleModeEnabled ?: false
+    val repeatMode: Int
+        get() = when (player?.repeatMode) {
+            Player.REPEAT_MODE_ONE -> 2
+            Player.REPEAT_MODE_ALL -> 1
+            else -> 0
+        }
 
     private val random = Random()
     @Volatile private var listener: OnSongChangedListener? = null
@@ -50,7 +59,22 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        mediaSession = MediaSessionCompat(this, "MusicPlayer")
+        mediaSession = MediaSessionCompat(this, "MusicPlayer").apply {
+            // Without this, Bluetooth/lockscreen/headset media keys are dropped
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() { handlePlayPause() }
+                override fun onPause() { handlePlayPause() }
+                override fun onSkipToNext() { route({ PlayerState.playNext() }) { next() } }
+                override fun onSkipToPrevious() { route({ PlayerState.playPrevious() }) { previous() } }
+                override fun onSeekTo(pos: Long) {
+                    if (PlayerState.currentSong != null) PlayerState.seekTo(pos.toInt())
+                    else seekTo(pos.toInt())
+                }
+                override fun onStop() { shutdownCompletely() }
+            })
+            isActive = true
+        }
+        PlayerState.addListener(this)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -63,6 +87,42 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
     }
 
     fun setListener(l: OnSongChangedListener) { listener = l }
+
+    private fun ensurePlayer(): ExoPlayer {
+        player?.let { return it }
+        val p = ExoPlayer.Builder(this)
+            .setSeekBackIncrementMs(5000)
+            .setSeekForwardIncrementMs(5000)
+            .build()
+        p.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                listener?.onPlaybackStateChanged(isPlaying)
+                updateNotification()
+                updateMediaSession()
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    currentIndex = player?.currentMediaItemIndex ?: -1
+                    listener?.onSongChanged(currentSong())
+                    startForeground(NOTIFICATION_ID, buildNotification())
+                    updateMediaSession()
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED &&
+                    player?.repeatMode == Player.REPEAT_MODE_OFF
+                ) {
+                    listener?.onPlaybackStateChanged(false)
+                    updateNotification()
+                }
+                updateMediaSession()
+            }
+        })
+        player = p
+        return p
+    }
 
     fun loadSongs() {
         songs.clear()
@@ -103,62 +163,51 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
                 songs.add(Song(id, title, artist, artUri, contentUri, duration))
             }
         }
+
+        val items = songs.map { MediaItem.fromUri(it.contentUri) }
+        val p = ensurePlayer()
+        p.setMediaItems(items)
+        p.prepare()
     }
 
     fun play(index: Int) {
         if (index < 0 || index >= songs.size) return
+        val p = ensurePlayer()
+        requestAudioFocus()
+
         currentIndex = index
-        val song = songs[index]
+        if (p.currentMediaItemIndex != index) p.seekTo(index, 0)
+        p.play()
 
-        audioManager?.let { am ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .setOnAudioFocusChangeListener(this)
-                    .build()
-                am.requestAudioFocus(audioFocusRequest!!)
-            } else {
-                @Suppress("DEPRECATION")
-                am.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-            }
-        }
-
-        mediaPlayer?.release()
-        mediaPlayer = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            setDataSource(applicationContext, song.contentUri)
-            prepare()
-            start()
-            setOnCompletionListener(this@MusicService)
-        }
-
-        listener?.onSongChanged(song)
+        listener?.onSongChanged(currentSong())
         listener?.onPlaybackStateChanged(true)
         startForeground(NOTIFICATION_ID, buildNotification())
         updateMediaSession()
     }
 
-    fun togglePlayPause() {
-        mediaPlayer?.let {
-            if (it.isPlaying) {
-                it.pause()
-                listener?.onPlaybackStateChanged(false)
-            } else {
-                it.start()
-                listener?.onPlaybackStateChanged(true)
+    fun currentSong(): Song? =
+        if (currentIndex in songs.indices) songs[currentIndex] else null
+
+    private fun requestAudioFocus() {
+        audioManager?.let { am ->
+            if (audioFocusRequest == null) {
+                audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(this)
+                    .build()
             }
-            updateNotification()
-            updateMediaSession()
+            am.requestAudioFocus(audioFocusRequest!!)
+        }
+    }
+
+    fun togglePlayPause() {
+        player?.let {
+            if (it.isPlaying) it.pause() else it.play()
         }
     }
 
@@ -183,67 +232,56 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
     }
 
     fun seekTo(position: Int) {
-        mediaPlayer?.seekTo(position)
+        player?.seekTo(position.toLong())
         updateMediaSession()
     }
 
     fun toggleShuffle() {
-        isShuffle = !isShuffle
+        player?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
     }
 
     fun toggleRepeat() {
-        repeatMode = (repeatMode + 1) % 3
-    }
-
-    fun currentPosition(): Int = mediaPlayer?.currentPosition ?: 0
-    fun duration(): Int = mediaPlayer?.duration ?: 0
-    fun isPlaying(): Boolean = mediaPlayer?.isPlaying ?: false
-
-    fun getAlbumArtUri(): Uri? {
-        if (currentIndex < 0 || currentIndex >= songs.size) return null
-        return songs[currentIndex].albumArtUri
-    }
-
-    override fun onCompletion(mp: MediaPlayer?) {
-        when (repeatMode) {
-            2 -> play(currentIndex) // repeat one
-            1 -> next()             // repeat all
-            0 -> {
-                if (currentIndex < songs.size - 1) next()
-                else {
-                    listener?.onPlaybackStateChanged(false)
-                    updateNotification()
-                }
+        player?.let {
+            it.repeatMode = when (it.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
             }
         }
     }
 
+    fun currentPosition(): Int = (player?.currentPosition ?: 0L).toInt()
+    fun duration(): Int = (player?.duration?.takeIf { it > 0 } ?: 0L).toInt()
+    fun isPlaying(): Boolean = player?.isPlaying ?: false
+
+    fun getAlbumArtUri(): Uri? = currentSong()?.albumArtUri
+
     override fun onAudioFocusChange(focusChange: Int) {
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                mediaPlayer?.pause()
-                listener?.onPlaybackStateChanged(false)
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                mediaPlayer?.pause()
-            }
+            AudioManager.AUDIOFOCUS_LOSS -> player?.pause()
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> player?.pause()
             AudioManager.AUDIOFOCUS_GAIN -> {
-                mediaPlayer?.start()
-                listener?.onPlaybackStateChanged(true)
+                if (player?.playbackState != Player.STATE_IDLE) player?.play()
+                listener?.onPlaybackStateChanged(player?.isPlaying ?: false)
             }
         }
     }
 
     private fun buildNotification(): Notification {
-        val song = if (currentIndex >= 0 && currentIndex < songs.size) songs[currentIndex] else null
+        val localSong = currentSong()
+        val online = PlayerState.currentSong
+        val playing = if (online != null) PlayerState.isPlaying else isPlaying()
+        val title = online?.title ?: localSong?.title ?: "No Song"
+        val artist = online?.artist ?: localSong?.artist ?: "Unknown"
 
         val playPauseAction = NotificationCompat.Action(
-            if (isPlaying()) R.drawable.ic_pause else R.drawable.ic_play,
-            if (isPlaying()) "Pause" else "Play",
-            buildPlaybackPendingIntent(if (isPlaying()) ACTION_PAUSE else ACTION_PLAY)
+            if (playing) R.drawable.ic_pause else R.drawable.ic_play,
+            if (playing) "Pause" else "Play",
+            buildPlaybackPendingIntent(if (playing) ACTION_PAUSE else ACTION_PLAY)
         )
         val prevAction = NotificationCompat.Action(R.drawable.ic_skip_previous, "Prev", buildPlaybackPendingIntent(ACTION_PREV))
         val nextAction = NotificationCompat.Action(R.drawable.ic_skip_next, "Next", buildPlaybackPendingIntent(ACTION_NEXT))
+        val closeAction = NotificationCompat.Action(R.drawable.ic_close, "Close", buildPlaybackPendingIntent(ACTION_CLOSE))
 
         val pendingIntent = PendingIntent.getActivity(
             this, 0,
@@ -252,18 +290,21 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(song?.title ?: "No Song")
-            .setContentText(song?.artist ?: "Unknown")
+            .setContentTitle(title)
+            .setContentText(artist)
             .setSmallIcon(R.drawable.ic_music_note)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .addAction(prevAction)
             .addAction(playPauseAction)
             .addAction(nextAction)
+            .addAction(closeAction)
+            .setOnlyAlertOnce(true)
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
                     .setMediaSession(mediaSession?.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2)
+                    // compact row shows the exit button too; Prev lives in expanded view
+                    .setShowActionsInCompactView(1, 2, 3)
             )
             .build()
     }
@@ -274,6 +315,36 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
     }
 
     private fun updateMediaSession() {
+        val online = PlayerState.currentSong
+        val localSong = currentSong()
+        val activeOnline = online != null
+
+        // Metadata — drives lockscreen art/title and external displays
+        val metadata = MediaMetadataCompat.Builder()
+            .putString(
+                MediaMetadataCompat.METADATA_KEY_TITLE,
+                online?.title ?: localSong?.title ?: "No Song"
+            )
+            .putString(
+                MediaMetadataCompat.METADATA_KEY_ARTIST,
+                online?.artist ?: localSong?.artist ?: "Unknown"
+            )
+            .apply {
+                if (online?.artworkUrl != null) {
+                    putString(MediaMetadataCompat.METADATA_KEY_ART_URI, online.artworkUrl)
+                }
+                if (localSong != null && !activeOnline) {
+                    putString(MediaMetadataCompat.METADATA_KEY_ART_URI, localSong.albumArtUri.toString())
+                }
+            }
+            .putLong(
+                MediaMetadataCompat.METADATA_KEY_DURATION,
+                if (activeOnline) (online?.durationMs ?: 0L) else duration().toLong()
+            )
+            .build()
+        mediaSession?.setMetadata(metadata)
+
+        val playing = if (activeOnline) PlayerState.isPlaying else isPlaying()
         val state = PlaybackStateCompat.Builder()
             .setActions(
                 PlaybackStateCompat.ACTION_PLAY or
@@ -283,8 +354,9 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
                         PlaybackStateCompat.ACTION_SEEK_TO
             )
             .setState(
-                if (isPlaying()) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
-                currentPosition().toLong(), 1f
+                if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                (if (activeOnline) PlayerState.currentPosition else currentPosition()).toLong(),
+                if (playing) 1f else 0f
             )
             .build()
         mediaSession?.setPlaybackState(state)
@@ -299,17 +371,69 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PLAY -> togglePlayPause()
-            ACTION_PAUSE -> togglePlayPause()
-            ACTION_NEXT -> next()
-            ACTION_PREV -> previous()
+            ACTION_PLAY, ACTION_PAUSE -> handlePlayPause()
+            ACTION_NEXT -> route({ PlayerState.playNext() }) { next() }
+            ACTION_PREV -> route({ PlayerState.playPrevious() }) { previous() }
+            ACTION_CLOSE -> shutdownCompletely()
         }
         return START_NOT_STICKY
     }
 
+    /** Notification ✕ / media-session stop: kill playback and the service entirely. */
+    private fun shutdownCompletely() {
+        try {
+            if (PlayerState.currentSong != null || PlayerState.isPlaying) PlayerState.stopAll()
+        } catch (_: Exception) {}
+        try { player?.stop() } catch (_: Exception) {}
+        player?.release()
+        player = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** Online songs are driven by PlayerState, local files by the ExoPlayer here. */
+    private fun handlePlayPause() = route({ PlayerState.togglePlayPause() }) { togglePlayPause() }
+
+    private inline fun route(onlineAction: () -> Unit, localAction: () -> Unit) {
+        if (PlayerState.currentSong != null) onlineAction() else localAction()
+    }
+
+    // ---- PlayerState.Listener: keep notification/session in sync during ONLINE playback ----
+
+    override fun onSongChanged(song: OnlineSong?) {
+        if (song != null && PlayerState.currentSong != null) {
+            startForeground(NOTIFICATION_ID, buildNotification())
+            updateMediaSession()
+        }
+    }
+
+    override fun onPlaybackStateChanged(isPlaying: Boolean) {
+        if (PlayerState.currentSong != null) {
+            // Online playback (from PlayerState) — refresh media controls
+            updateNotification()
+            updateMediaSession()
+        } else {
+            // Local playback — forward to the bound activity listener
+            listener?.onPlaybackStateChanged(isPlaying)
+        }
+    }
+
+    override fun onProgressUpdate(position: Int, duration: Int) {
+        if (PlayerState.isPlaying) updateMediaSession()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // User cleared the app from recents — they want OUT. Stop music and
+        // tear everything down (this app's users expect exit = exit).
+        shutdownCompletely()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
-        mediaPlayer?.release()
+        PlayerState.removeListener(this)
+        player?.release()
+        player = null
         mediaSession?.release()
         audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
     }
@@ -321,6 +445,7 @@ class MusicService : Service(), MediaPlayer.OnCompletionListener, AudioManager.O
         const val ACTION_PAUSE = "com.polymath.musicplayer.PAUSE"
         const val ACTION_NEXT = "com.polymath.musicplayer.NEXT"
         const val ACTION_PREV = "com.polymath.musicplayer.PREV"
+        const val ACTION_CLOSE = "com.polymath.musicplayer.CLOSE"
     }
 }
 

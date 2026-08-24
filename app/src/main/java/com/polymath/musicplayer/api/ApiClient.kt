@@ -124,8 +124,11 @@ object ApiClient {
 
     fun resolveServer(): String {
         val candidates = listOf(
+            Triple("https", "finisher-coke-oppose.ngrok-free.dev", 443),
+            Triple("https", RENDER_HOST, 443),
             Triple("http", "127.0.0.1", 3847),
-            Triple("http", "192.168.1.214", 3847)
+            Triple("http", "192.168.0.242", 3847),
+            Triple("http", "192.168.0.148", 3847)
         )
         for ((scheme, host, port) in candidates) {
             try {
@@ -138,7 +141,9 @@ object ApiClient {
                 return "$scheme://$host:$port"
             } catch (_: Exception) {}
         }
-        return "http://127.0.0.1:3847"
+        // Never strand the client on localhost — default to public cloud
+        setServer(RENDER_HOST, 443, https = true)
+        return getServerUrl()
     }
 
     fun setServer(host: String, port: Int = 3847, https: Boolean = false) {
@@ -186,4 +191,5 @@ object ApiClient {
     val mubertApi: MubertApi by lazy { retrofit.create(MubertApi::class.java) }
     val googleDriveApi: GoogleDriveApi by lazy { retrofit.create(GoogleDriveApi::class.java) }
     val downloadApi: DownloadApi by lazy { retrofit.create(DownloadApi::class.java) }
+    val appConfigApi: AppConfigApi by lazy { retrofit.create(AppConfigApi::class.java) }
 }

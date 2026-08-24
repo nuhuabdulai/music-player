@@ -20,9 +20,11 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/green_primary"
+        app:tabMode="fixed"
+        app:tabGravity="fill"
+        app:tabIndicatorColor="@color/green_accent"
         app:tabTextColor="@color/text_secondary"
-        app:tabSelectedTextColor="@color/green_accent"
-        app:tabIndicatorColor="@color/green_accent" />
+        app:tabSelectedTextColor="@color/green_accent" />
 
     <LinearLayout
         android:id="@+id/sortBar"
@@ -40,6 +42,7 @@
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
+
         <TextView
             android:id="@+id/sortBtn"
             android:layout_width="wrap_content"
@@ -50,8 +53,22 @@
             android:paddingHorizontal="12dp"
             android:clickable="true"
             android:focusable="true" />
-
     </LinearLayout>
+
+    <EditText
+        android:id="@+id/librarySearch"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_search"
+        android:hint="Search songs or artists..."
+        android:inputType="text"
+        android:maxLines="1"
+        android:paddingHorizontal="14dp"
+        android:textColor="@color/text_primary"
+        android:textColorHint="@color/text_dim"
+        android:textSize="13sp" />
 
     <FrameLayout
         android:layout_width="match_parent"

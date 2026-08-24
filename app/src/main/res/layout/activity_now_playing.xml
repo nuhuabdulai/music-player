@@ -44,6 +44,26 @@
             app:tint="@color/text_muted" />
 
         <ImageButton
+            android:id="@+id/npShare"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_share"
+            android:scaleType="centerInside"
+            android:contentDescription="Share"
+            app:tint="@color/text_muted" />
+
+        <ImageButton
+            android:id="@+id/npFavorite"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_favorite_border"
+            android:scaleType="centerInside"
+            android:contentDescription="Favorite"
+            app:tint="@color/text_muted" />
+
+        <ImageButton
             android:id="@+id/npSleepTimer"
             android:layout_width="40dp"
             android:layout_height="40dp"

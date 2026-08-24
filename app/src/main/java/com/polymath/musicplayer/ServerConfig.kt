@@ -20,6 +20,7 @@ object ServerConfig {
 
     private val localCandidates = listOf(
         "127.0.0.1",
+        "192.168.0.242",
         "192.168.0.148"
     )
 
@@ -61,36 +62,7 @@ object ServerConfig {
 
         CrashLogger.log("ServerConfig", extra = "Starting server resolution...")
 
-        // 1. Try custom URL first
-        getCustomUrl(context)?.let { custom ->
-            CrashLogger.log("ServerConfig", extra = "Trying custom URL: $custom")
-            if (isServerAlive(custom)) {
-                resolvedUrl = custom
-                CrashLogger.log("ServerConfig", extra = "Custom URL alive: $custom")
-                return custom
-            }
-            CrashLogger.log("ServerConfig", extra = "Custom URL dead: $custom")
-        }
-
-        // 2. Try permanent ngrok URL (works from anywhere with internet)
-        CrashLogger.log("ServerConfig", extra = "Trying permanent ngrok: $PERMANENT_URL")
-        if (isServerAlive(PERMANENT_URL)) {
-            resolvedUrl = PERMANENT_URL
-            CrashLogger.log("ServerConfig", extra = "Permanent ngrok alive: $PERMANENT_URL")
-            return PERMANENT_URL
-        }
-        CrashLogger.log("ServerConfig", extra = "Permanent ngrok dead")
-
-        // 3. Try Render (metadata/search/lyrics/Drive/AI music - streaming may fail on cloud IPs)
-        CrashLogger.log("ServerConfig", extra = "Trying Render: $RENDER_URL")
-        if (isServerAlive(RENDER_URL)) {
-            resolvedUrl = RENDER_URL
-            CrashLogger.log("ServerConfig", extra = "Render alive: $RENDER_URL")
-            return RENDER_URL
-        }
-        CrashLogger.log("ServerConfig", extra = "Render dead")
-
-        // 4. Try local candidates (faster when on same network, e.g. USB ADB reverse)
+        // 1. Try local candidates first (fastest when on same network as server)
         CrashLogger.log("ServerConfig", extra = "Trying local candidates: $localCandidates")
         val localDeferred = localCandidates.map { host ->
             CoroutineScope(Dispatchers.IO).async {
@@ -119,11 +91,40 @@ object ServerConfig {
             }
         }
 
-        // 5. Last resort: hardcoded localhost (only works with USB ADB reverse)
-        val fallback = "http://127.0.0.1:3847"
-        CrashLogger.log("ServerConfig", extra = "All failed, last resort: $fallback")
-        resolvedUrl = fallback
-        return fallback
+        // 2. Try custom URL
+        getCustomUrl(context)?.let { custom ->
+            CrashLogger.log("ServerConfig", extra = "Trying custom URL: $custom")
+            if (isServerAlive(custom)) {
+                resolvedUrl = custom
+                CrashLogger.log("ServerConfig", extra = "Custom URL alive: $custom")
+                return custom
+            }
+            CrashLogger.log("ServerConfig", extra = "Custom URL dead: $custom")
+        }
+
+        // 3. Try permanent ngrok URL (works from anywhere with internet)
+        CrashLogger.log("ServerConfig", extra = "Trying permanent ngrok: $PERMANENT_URL")
+        if (isServerAlive(PERMANENT_URL)) {
+            resolvedUrl = PERMANENT_URL
+            CrashLogger.log("ServerConfig", extra = "Permanent ngrok alive: $PERMANENT_URL")
+            return PERMANENT_URL
+        }
+        CrashLogger.log("ServerConfig", extra = "Permanent ngrok dead")
+
+        // 4. Try Render (metadata/search/lyrics/Drive/AI music - streaming may fail on cloud IPs)
+        CrashLogger.log("ServerConfig", extra = "Trying Render: $RENDER_URL")
+        if (isServerAlive(RENDER_URL)) {
+            resolvedUrl = RENDER_URL
+            CrashLogger.log("ServerConfig", extra = "Render alive: $RENDER_URL")
+            return RENDER_URL
+        }
+        CrashLogger.log("ServerConfig", extra = "Render dead")
+
+        // 5. Last resort: never fall back to localhost on a phone (only reachable via USB ADB reverse).
+        // Return the public cloud URL but DO NOT cache it, so the next call re-runs full resolution.
+        CrashLogger.log("ServerConfig", extra = "All candidates failed, using uncached public fallback")
+        resolvedUrl = null
+        return RENDER_URL
     }
 
     private fun isServerAlive(url: String): Boolean {
@@ -138,11 +139,21 @@ object ServerConfig {
             }
             val code = try { conn.responseCode } catch (_: Exception) { -1 }
             conn.disconnect()
-            code in 200..599
+            // 2xx/3xx only — a 404/502 from a captive portal or cold cloud
+            // instance must not be mistaken for our server
+            code in 200..399
         } catch (_: Exception) { false }
     }
 
     fun invalidate() { resolvedUrl = null }
+
+    /**
+     * Every host that can serve /appversion + /apk/latest, in preference order
+     * (LAN fastest, cloud fallbacks last). Used by AppUpdater so a release is
+     * downloadable even when this device can't reach the home network.
+     */
+    fun updateCandidates(): List<String> =
+        localCandidates.map { "http://$it:3847" } + listOf(PERMANENT_URL, RENDER_URL)
 
     fun baseUrl(): String = resolvedUrl ?: PERMANENT_URL
 }

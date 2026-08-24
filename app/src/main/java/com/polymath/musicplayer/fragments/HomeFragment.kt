@@ -2,6 +2,7 @@ package com.polymath.musicplayer.fragments
 
 import android.content.Context
 import android.os.Bundle
+import androidx.fragment.app.viewModels
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +23,8 @@ import com.polymath.musicplayer.PlayerState
 import com.polymath.musicplayer.R
 import com.polymath.musicplayer.OfflineDownloadManager
 import com.polymath.musicplayer.api.ApiClient
+import com.polymath.musicplayer.data.MusicRepository
+import com.polymath.musicplayer.data.DriveFolderConfig
 import com.polymath.musicplayer.model.GDriveFile
 import com.polymath.musicplayer.model.OnlineSong
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +34,8 @@ import org.json.JSONObject
 import java.util.Calendar
 
 class HomeFragment : Fragment() {
+
+    private val vm: com.polymath.musicplayer.ui.HomeViewModel by viewModels()
 
     private lateinit var greetingText: TextView
     private lateinit var greetingSub: TextView
@@ -180,21 +185,13 @@ class HomeFragment : Fragment() {
 
     private fun loadGenreRows() {
         val recyclers = listOf(genreAfrobeats, genrePop, genreHipHop, genreRnb)
-        AppScope.scope.launch {
-            val results = withContext(Dispatchers.IO) {
-                genreQueries.mapIndexedNotNull { index, query ->
-                    try {
-                        val resp = ApiClient.extractorApi.search(query)
-                        val songs = resp.songs.take(10).map { it.toOnlineSong() }
-                        index to songs
-                    } catch (_: Exception) { null }
-                }
-            }
-            withContext(Dispatchers.Main) {
-                if (!isAdded || context == null) return@withContext
+        vm.load(genreQueries.toList())
+        viewLifecycleOwner.lifecycleScope.launch {
+            vm.genreRows.collect { results ->
+                if (!isAdded || context == null || results.isEmpty()) return@collect
                 results.forEach { (index, songs) ->
                     if (index < recyclers.size && songs.isNotEmpty()) {
-                        val ctx = context ?: return@withContext
+                        val ctx = context ?: return@collect
                         val header = LayoutInflater.from(ctx).inflate(R.layout.item_genre_header, recyclers[index], false)
                         header.findViewById<TextView>(R.id.genreHeaderTitle).text = genreLabels[index]
                         header.setOnClickListener {
@@ -232,7 +229,7 @@ class HomeFragment : Fragment() {
     private fun searchMood(query: String) {
         AppScope.scope.launch {
             try {
-                val response = ApiClient.extractorApi.search(query)
+                val response = MusicRepository.search(requireContext(), query) ?: return@launch
                 val songs = response.songs.map { it.toOnlineSong() }
                 withContext(Dispatchers.Main) {
                     if (!isAdded || context == null) return@withContext
@@ -263,22 +260,30 @@ class HomeFragment : Fragment() {
     private fun loadDriveSongs() {
         data class GenreFolder(val label: String, val folderId: String, val recycler: RecyclerView, val labelView: TextView)
 
-        val folders = listOf(
-            GenreFolder("Afrobeats", "1DZrWymhBTSTqr3g2Ec47ra0949qHnNcu", driveAfrobeats, labelAfrobeats),
-            GenreFolder("Hip Hop", "1Ov4GGmWc8TtXtzO9pyvBdxJvo09pWs3q", driveHipHop, labelHipHop),
-            GenreFolder("Hiplife", "1LLwkTpZ98KDtXIOqfEzvWjpzKx1Dd8Wy", driveHiplife, labelHiplife)
+        val defaultFolders = listOf(
+            DriveFolderConfig("Afrobeats", "1DZrWymhBTSTqr3g2Ec47ra0949qHnNcu"),
+            DriveFolderConfig("Hip Hop", "1Ov4GGmWc8TtXtzO9pyvBdxJvo09pWs3q"),
+            DriveFolderConfig("Hiplife", "1LLwkTpZ98KDtXIOqfEzvWjpzKx1Dd8Wy")
         )
+        val slots = listOf(driveAfrobeats to labelAfrobeats, driveHipHop to labelHipHop, driveHiplife to labelHiplife)
 
-        val loadedCount = java.util.concurrent.atomic.AtomicInteger(0)
-        val totalFolders = folders.size
+        AppScope.scope.launch {
+            val defs = vm.driveFolders.value ?: MusicRepository.appConfig(requireContext())?.driveFolders?.take(3) ?: defaultFolders
+            val folders = defs.mapIndexed { i, d ->
+                GenreFolder(d.label, d.folderId, slots[i].first, slots[i].second)
+            }
 
-        folders.forEach { folder ->
-            loadFolderSongs(folder.label, folder.folderId, folder.recycler, folder.labelView) {
-                loadedCount.incrementAndGet()
-                if (loadedCount.get() >= totalFolders && isAdded && context != null) {
-                    driveProgress.visibility = View.GONE
-                    val anyVisible = folders.any { it.recycler.visibility == View.VISIBLE }
-                    if (anyVisible) driveLabel.visibility = View.VISIBLE
+            val loadedCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val totalFolders = folders.size
+
+            folders.forEach { folder ->
+                loadFolderSongs(folder.label, folder.folderId, folder.recycler, folder.labelView) {
+                    loadedCount.incrementAndGet()
+                    if (loadedCount.get() >= totalFolders && isAdded && context != null) {
+                        driveProgress.visibility = View.GONE
+                        val anyVisible = folders.any { it.recycler.visibility == View.VISIBLE }
+                        if (anyVisible) driveLabel.visibility = View.VISIBLE
+                    }
                 }
             }
         }

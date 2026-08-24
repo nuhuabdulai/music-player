@@ -134,6 +134,19 @@
             android:layout_marginStart="4dp" />
 
         <TextView
+            android:id="@+id/exportSelectedBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:background="@drawable/bg_download_btn"
+            android:gravity="center"
+            android:paddingHorizontal="16dp"
+            android:text="Export"
+            android:textColor="@color/green_accent"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:layout_marginEnd="8dp" />
+
+        <TextView
             android:id="@+id/deleteSelectedBtn"
             android:layout_width="wrap_content"
             android:layout_height="32dp"

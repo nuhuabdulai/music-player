@@ -22,6 +22,8 @@ import com.google.android.material.tabs.TabLayout
 import com.polymath.musicplayer.NowPlayingActivity
 import com.polymath.musicplayer.OfflineDownloadManager
 import com.polymath.musicplayer.PlayerState
+import com.polymath.musicplayer.FavoritesManager
+import com.polymath.musicplayer.PlaylistManager
 import com.polymath.musicplayer.R
 import com.polymath.musicplayer.model.OnlineSong
 import com.polymath.musicplayer.UiUtils
@@ -39,6 +41,8 @@ class LibraryFragment : Fragment(), OfflineDownloadManager.DownloadListener {
     private lateinit var sortBar: LinearLayout
 
     private var currentTab = 0
+    private var openPlaylistId: String? = null
+    private var searchText = ""
 
     private var downloadsHeader: View? = null
     private var downloadsCount: TextView? = null
@@ -52,6 +56,7 @@ class LibraryFragment : Fragment(), OfflineDownloadManager.DownloadListener {
     private var selectCount: TextView? = null
     private var deleteSelectedBtn: TextView? = null
     private var cancelSelectBtn: TextView? = null
+    private var exportSelectedBtn: TextView? = null
 
     private var selectMode = false
     private val selectedIds = mutableSetOf<String>()
@@ -73,16 +78,28 @@ class LibraryFragment : Fragment(), OfflineDownloadManager.DownloadListener {
         googleDriveCard = view.findViewById(R.id.googleDriveCard)
         tabLayout = view.findViewById(R.id.libraryTabs)
         sortBar = view.findViewById(R.id.sortBar)
+        val searchBox = view.findViewById<android.widget.EditText>(R.id.librarySearch)
+        searchBox.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { searchText = s?.toString() ?: ""; refreshTab() }
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
 
         recyclerView.layoutManager = LinearLayoutManager(context)
 
-        tabLayout.addTab(tabLayout.newTab().setText("Downloads"))
+        tabLayout.addTab(tabLayout.newTab().setText("Saved"))
+        tabLayout.addTab(tabLayout.newTab().setText("Liked"))
+        tabLayout.addTab(tabLayout.newTab().setText("Recent"))
+        tabLayout.addTab(tabLayout.newTab().setText("Lists"))
 
         tabLayout.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab) {
                 currentTab = tab.position
                 when (tab.position) {
                     0 -> showDownloads()
+                    1 -> showFavorites()
+                    2 -> showHistory()
+                    3 -> showPlaylists()
                 }
             }
             override fun onTabUnselected(tab: TabLayout.Tab) {}
@@ -96,7 +113,12 @@ class LibraryFragment : Fragment(), OfflineDownloadManager.DownloadListener {
 
     override fun onResume() {
         super.onResume()
-        showDownloads()
+        when (currentTab) {
+            1 -> showFavorites()
+            2 -> showHistory()
+            3 -> showPlaylists(openPlaylistId)
+            else -> showDownloads()
+        }
     }
 
     override fun onDestroyView() {
@@ -131,7 +153,18 @@ class LibraryFragment : Fragment(), OfflineDownloadManager.DownloadListener {
 
         val ctx = context ?: return
         downloadedSongsCache = OfflineDownloadManager.getDownloadedSongs(ctx)
+            .sortedBy { it.title.lowercase() }
+            .filter { matches(OnlineSong(it.id, it.title, it.artist, null, "", 0, "Offline")) }
         val downloading = OfflineDownloadManager.getDownloadingSongs()
+
+        if (downloadedSongsCache.isEmpty() && downloading.isEmpty() && searchText.isNotBlank()) {
+            noSongsText.text = "No matches for \"$searchText\""
+            noSongsText.visibility = View.VISIBLE
+            recyclerView.visibility = View.GONE
+            songCount.text = "0 results"
+            currentAdapter = null
+            return
+        }
 
         val totalItems = downloadedSongsCache.size + downloading.size
 
@@ -165,6 +198,7 @@ class LibraryFragment : Fragment(), OfflineDownloadManager.DownloadListener {
         selectAllCheck = header.findViewById(R.id.selectAllCheck)
         selectCount = header.findViewById(R.id.selectCount)
         deleteSelectedBtn = header.findViewById(R.id.deleteSelectedBtn)
+        exportSelectedBtn = header.findViewById(R.id.exportSelectedBtn)
         cancelSelectBtn = header.findViewById(R.id.cancelSelectBtn)
 
         val totalSize = calculateTotalSize()
@@ -209,6 +243,7 @@ class LibraryFragment : Fragment(), OfflineDownloadManager.DownloadListener {
         }
 
         cancelSelectBtn?.setOnClickListener { exitSelectMode() }
+        exportSelectedBtn?.setOnClickListener { exportSelected() }
 
         downloadsHeader = header
     }
@@ -248,6 +283,382 @@ class LibraryFragment : Fragment(), OfflineDownloadManager.DownloadListener {
         val vid = info.videoId ?: return
         PlayerState.playFromVideoId(vid, queueList[idx].second)
         startActivity(Intent(ctx, NowPlayingActivity::class.java))
+    }
+
+    private fun refreshTab() {
+        when (currentTab) {
+            1 -> showFavorites()
+            2 -> showHistory()
+            3 -> showPlaylists(openPlaylistId)
+            else -> showDownloads()
+        }
+    }
+
+    private fun matches(s: OnlineSong): Boolean {
+        if (searchText.isBlank()) return true
+        return s.title.contains(searchText, ignoreCase = true) ||
+               s.artist.contains(searchText, ignoreCase = true)
+    }
+
+    // ==================== FAVORITES & HISTORY TABS ====================
+
+    private class SimpleSongAdapter(
+        val songs: List<OnlineSong>,
+        val onClick: (Int) -> Unit,
+        val onLongClick: (Int) -> Unit
+    ) : RecyclerView.Adapter<SimpleSongAdapter.VH>() {
+
+        class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val row: View = v
+            val thumb: ImageView = v.findViewById(R.id.trackThumb)
+            val icon: TextView = v.findViewById(R.id.trackIcon)
+            val title: TextView = v.findViewById(R.id.trackTitle)
+            val artist: TextView = v.findViewById(R.id.trackArtist)
+            val duration: TextView = v.findViewById(R.id.trackDuration)
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_library_song, parent, false))
+
+        override fun getItemCount(): Int = songs.size
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val s = songs[position]
+            if (s.source == "pl") {
+                // section/action row (playlist headers): no artwork, glyph instead
+                holder.thumb.visibility = View.GONE
+                holder.icon.visibility = View.VISIBLE
+                holder.icon.text = when {
+                    s.title.startsWith("\u2190") -> "\u2039"
+                    s.title.startsWith("\uFF0B") -> "\uFF0B"
+                    else -> "\u266A"
+                }
+                holder.duration.text = ""
+            } else {
+                holder.icon.visibility = View.GONE
+                holder.thumb.visibility = View.VISIBLE
+                Glide.with(holder.thumb).load(s.artworkUrl)
+                    .placeholder(R.drawable.ic_music_note).into(holder.thumb)
+                val secs = s.durationMs / 1000
+                holder.duration.text = if (secs > 0) "%d:%02d".format(secs / 60, secs % 60) else ""
+            }
+            holder.title.text = s.title
+            holder.artist.text = s.artist
+            holder.row.setOnClickListener { onClick(position) }
+            holder.row.setOnLongClickListener { onLongClick(position); true }
+        }
+    }
+
+    private fun parseHistory(ctx: android.content.Context): List<OnlineSong> {
+        return try {
+            val prefs = ctx.getSharedPreferences("play_history", android.content.Context.MODE_PRIVATE)
+            val raw = prefs.getString("history_json", "") ?: ""
+            raw.split("|||").filter { it.isNotBlank() }.mapNotNull { entry ->
+                val parts = entry.split(":::")
+                if (parts.size >= 4) OnlineSong(
+                    id = parts[0], title = parts[1], artist = parts[2],
+                    artworkUrl = parts[3].ifBlank { null },
+                    audioUrl = "", durationMs = 0, source = "history",
+                    videoId = parts.getOrNull(4)
+                ) else null
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun showFavorites() {
+        exitSelectMode()
+        localContainer.visibility = View.VISIBLE
+        driveContainer.visibility = View.GONE
+        sortBar.visibility = View.GONE
+        googleDriveCard.visibility = View.GONE
+
+        val ctx = context ?: return
+        val allFavs = FavoritesManager.getFavorites(ctx).sortedBy { it.title.lowercase() }
+        val favs = allFavs.filter { matches(it) }
+
+        if (favs.isEmpty() && searchText.isNotBlank()) {
+            noSongsText.text = "No matches for \"$searchText\""
+            noSongsText.visibility = View.VISIBLE
+            recyclerView.visibility = View.GONE
+            songCount.text = "0 results"
+            recyclerView.adapter = null
+            return
+        }
+
+        if (allFavs.isEmpty()) {
+            noSongsText.text = "No favorites yet.\nTap the heart on any playing song to save it here."
+            noSongsText.visibility = View.VISIBLE
+            recyclerView.visibility = View.GONE
+            songCount.text = "0 favorites"
+            recyclerView.adapter = null
+            return
+        }
+
+        noSongsText.visibility = View.GONE
+        recyclerView.visibility = View.VISIBLE
+        songCount.text = "${favs.size} favorites"
+
+        recyclerView.adapter = SimpleSongAdapter(
+            favs,
+            onClick = { pos ->
+                val queueList = favs.map { (it.videoId ?: it.id) to it }
+                PlayerState.setQueue(queueList, pos)
+                PlayerState.playFromVideoId(queueList[pos].first, queueList[pos].second)
+                startActivity(Intent(ctx, NowPlayingActivity::class.java))
+            },
+            onLongClick = { pos ->
+                androidx.appcompat.app.AlertDialog.Builder(ctx)
+                    .setTitle(favs[pos].title)
+                    .setItems(arrayOf("Remove favorite", "Add to playlist")) { _, which ->
+                        when (which) {
+                            0 -> { FavoritesManager.removeFavorite(ctx, favs[pos].id); showFavorites() }
+                            else -> promptAddToPlaylist(favs[pos])
+                        }
+                    }.show()
+            }
+        )
+    }
+
+    private fun showHistory() {
+        exitSelectMode()
+        localContainer.visibility = View.VISIBLE
+        driveContainer.visibility = View.GONE
+        sortBar.visibility = View.GONE
+        googleDriveCard.visibility = View.GONE
+
+        val ctx = context ?: return
+        val allHistory = parseHistory(ctx).sortedBy { it.title.lowercase() }
+        val history = allHistory.filter { matches(it) }
+
+        if (history.isEmpty() && searchText.isNotBlank()) {
+            noSongsText.text = "No matches for \"$searchText\""
+            noSongsText.visibility = View.VISIBLE
+            recyclerView.visibility = View.GONE
+            songCount.text = "0 results"
+            recyclerView.adapter = null
+            return
+        }
+
+        if (allHistory.isEmpty()) {
+            noSongsText.text = "Nothing played yet."
+            noSongsText.visibility = View.VISIBLE
+            recyclerView.visibility = View.GONE
+            songCount.text = "0 played"
+            recyclerView.adapter = null
+            return
+        }
+
+        noSongsText.visibility = View.GONE
+        recyclerView.visibility = View.VISIBLE
+        songCount.text = "${history.size} recently played"
+
+        recyclerView.adapter = SimpleSongAdapter(
+            history,
+            onClick = { pos ->
+                val song = history[pos]
+                val vid = song.videoId ?: song.id
+                PlayerState.setQueue(history.map { (it.videoId ?: it.id) to it }, pos)
+                PlayerState.playFromVideoId(vid, history[pos])
+                startActivity(Intent(ctx, NowPlayingActivity::class.java))
+            },
+            onLongClick = { pos ->
+                androidx.appcompat.app.AlertDialog.Builder(ctx)
+                    .setTitle(history[pos].title)
+                    .setItems(arrayOf("Remove from history", "Add to playlist")) { _, w2 ->
+                        if (w2 == 1) { promptAddToPlaylist(history[pos]); return@setItems }
+
+                        val prefs = ctx.getSharedPreferences("play_history", android.content.Context.MODE_PRIVATE)
+                        // operate on the FULL list so a search filter can't erase hidden entries
+                        val removedId = history[pos].id
+                        val kept = allHistory.filter { it.id != removedId }
+                        val serialized = kept.joinToString("|||") { s ->
+                            listOf(s.id, s.title, s.artist, s.artworkUrl ?: "", s.videoId ?: "")
+                                .joinToString(":::")
+                        }
+                        prefs.edit().putString("history_json", serialized).apply()
+                        showHistory()
+                    }
+                    .setNegativeButton("Cancel", null).show()
+            }
+        )
+    }
+
+    private fun exportSelected() {
+        val ctx = context ?: return
+        if (selectedIds.isEmpty()) {
+            Toast.makeText(ctx, "Select songs first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val targets = downloadedSongsCache.filter { selectedIds.contains(it.id) }
+        if (targets.isEmpty()) return
+
+        Toast.makeText(ctx, "Exporting ${targets.size} song(s)...", Toast.LENGTH_SHORT).show()
+        var ok = 0
+        var lastError: String? = null
+        Thread {
+            for (t in targets) {
+                val vid = t.videoId
+                val src = vid?.let { v -> OfflineDownloadManager.getLocalFilePath(ctx, v) }
+                    ?.let { path -> java.io.File(path) }
+                if (src == null) { lastError = "File missing: ${t.title.take(20)}"; continue }
+                val err = com.polymath.musicplayer.ExportManager.export(ctx, src, t.artist, t.title)
+                if (err == null) ok++ else lastError = err
+            }
+            requireActivity().runOnUiThread {
+                val msg = if (lastError == null || ok > 0)
+                    "$ok exported to Music/${'$'}{com.polymath.musicplayer.ExportManager.SUBDIR}" +
+                            (lastError?.let { " — $it" } ?: "")
+                else lastError ?: "Export failed"
+                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+            }
+            exitSelectMode()
+        }.start()
+    }
+
+    // ==================== PLAYLISTS TAB ====================
+
+    private fun showPlaylists(openId: String? = null) {
+        exitSelectMode()
+        localContainer.visibility = View.VISIBLE
+        driveContainer.visibility = View.GONE
+        sortBar.visibility = View.GONE
+        googleDriveCard.visibility = View.GONE
+        val ctx = context ?: return
+
+        if (openId != null) {
+            val pl = PlaylistManager.get(ctx, openId)
+            if (pl == null) { showPlaylistList(); return }
+            songCount.text = pl.name
+            noSongsText.visibility = View.GONE
+            recyclerView.visibility = View.VISIBLE
+
+            val songs = pl.songs.sortedBy { it.title.lowercase() }.filter { matches(it) }
+                .ifEmpty { if (searchText.isBlank()) pl.songs else emptyList() }
+            val rows = mutableListOf<OnlineSong>().apply {
+                add(OnlineSong("hdr-back", "\u2190  All playlists", "Back to all playlists", null, "", 0, "pl"))
+            }
+            if (songs.isEmpty()) {
+                rows.add(OnlineSong("pl-empty", "No songs yet",
+                    "Add from Favorites or History (long-press)", null, "", 0, "pl"))
+            }
+            recyclerView.adapter = SimpleSongAdapter(
+                rows,
+                onClick = { pos ->
+                    when (rows[pos].id) {
+                        "hdr-back" -> { openPlaylistId = null; showPlaylistList() }
+                        else -> {
+                            val idx = pos - 1
+                            if (idx < 0 || idx >= songs.size) return@SimpleSongAdapter
+                            val queueList = songs.map { (it.videoId ?: it.id) to it }
+                            PlayerState.setQueue(queueList, idx)
+                            PlayerState.playFromVideoId(queueList[idx].first, queueList[idx].second)
+                            startActivity(Intent(ctx, NowPlayingActivity::class.java))
+                        }
+                    }
+                },
+                onLongClick = { pos ->
+                    if (pos >= 1 && songs.isNotEmpty() && rows[pos].source != "pl") {
+                        val idx = pos - 1
+                        androidx.appcompat.app.AlertDialog.Builder(ctx)
+                            .setMessage("Remove \"${songs[idx].title}\" from ${pl.name}?")
+                            .setPositiveButton("Remove") { _, _ ->
+                                PlaylistManager.save(ctx, pl.id, pl.name,
+                                    pl.songs.filterIndexed { i, _ -> i != idx })
+                                showPlaylists(pl.id)
+                            }
+                            .setNegativeButton("Cancel", null).show()
+                    }
+                }
+            )
+            return
+        }
+        showPlaylistList()
+    }
+
+    private fun showPlaylistList() {
+        val ctx = context ?: return
+        openPlaylistId = null
+        val playlists = PlaylistManager.getAll(ctx)
+            .filter { matches(OnlineSong(it.id, it.name, it.name, null, "", 0, "pl")) }
+            .sortedBy { it.name.lowercase() }
+
+        if (playlists.isEmpty()) {
+            noSongsText.text = "No playlists yet.\nLong-press a favorite or history song to add one,\nor save an AI DJ set."
+            noSongsText.visibility = View.VISIBLE
+            recyclerView.visibility = View.GONE
+            songCount.text = "${playlists.size} playlists"
+            recyclerView.adapter = null
+            return
+        }
+
+        noSongsText.visibility = View.GONE
+        recyclerView.visibility = View.VISIBLE
+        songCount.text = "${playlists.size} playlists"
+
+        val rows = playlists.map { pl ->
+            OnlineSong(pl.id, pl.name, "${pl.songs.size} songs", null, "", 0, "pl")
+        }.toMutableList()
+
+        recyclerView.adapter = SimpleSongAdapter(
+            rows,
+            onClick = { pos -> showPlaylists(rows[pos].id) },
+            onLongClick = { pos ->
+                val pl = playlists[pos]
+                val options = arrayOf("Rename", "Delete")
+                androidx.appcompat.app.AlertDialog.Builder(ctx)
+                    .setTitle(pl.name)
+                    .setItems(options) { _, which ->
+                        when (which) {
+                            0 -> {
+                                val input = android.widget.EditText(ctx).apply {
+                                    setText(pl.name)
+                                    setSelection(pl.name.length)
+                                }
+                                androidx.appcompat.app.AlertDialog.Builder(ctx)
+                                    .setTitle("Rename playlist")
+                                    .setView(input)
+                                    .setPositiveButton("Save") { _, _ ->
+                                        PlaylistManager.save(ctx, pl.id,
+                                            input.text.toString().trim(), pl.songs)
+                                        showPlaylistList()
+                                    }
+                                    .setNegativeButton("Cancel", null).show()
+                            }
+                            else -> {
+                                PlaylistManager.delete(ctx, pl.id)
+                                showPlaylistList()
+                            }
+                        }
+                    }.show()
+            }
+        )
+    }
+
+    private fun promptAddToPlaylist(song: OnlineSong) {
+        val ctx = context ?: return
+        val playlists = PlaylistManager.getAll(ctx)
+        val names = playlists.map { it.name }.toTypedArray() +
+                arrayOf("\uFF0B  New playlist...")
+        androidx.appcompat.app.AlertDialog.Builder(ctx)
+            .setTitle("Add to playlist")
+            .setItems(names) { _, which ->
+                if (which < playlists.size) {
+                    val pl = playlists[which]
+                    PlaylistManager.save(ctx, pl.id, pl.name, pl.songs + song)
+                    Toast.makeText(ctx, "Added to ${pl.name}", Toast.LENGTH_SHORT).show()
+                } else {
+                    val input = android.widget.EditText(ctx)
+                    androidx.appcompat.app.AlertDialog.Builder(ctx)
+                        .setTitle("New playlist name")
+                        .setView(input)
+                        .setPositiveButton("Create") { _, _ ->
+                            val pl = PlaylistManager.save(ctx, null,
+                                input.text.toString().trim().ifBlank { "My playlist" }, listOf(song))
+                            Toast.makeText(ctx, "Created ${pl.name}", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Cancel", null).show()
+                }
+            }.show()
     }
 
     private fun playAll(shuffle: Boolean) {

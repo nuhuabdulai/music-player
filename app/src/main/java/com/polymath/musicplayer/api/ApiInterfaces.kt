@@ -3,6 +3,7 @@ package com.polymath.musicplayer.api
 import com.polymath.musicplayer.model.*
 import retrofit2.Response
 import retrofit2.http.*
+import okhttp3.MultipartBody
 import okhttp3.ResponseBody
 
 interface ItunesApi {
@@ -73,6 +74,12 @@ interface ExtractorApi {
 
     @GET("lyrics/search")
     suspend fun searchByLyrics(@Query("q") query: String): ExtractorSearchResponse
+
+    @GET("findsong")
+    suspend fun findSong(@Query("q") query: String): FindSongResponse
+
+    @POST("findsong/audio")
+    suspend fun findSongByAudio(@Body audio: okhttp3.RequestBody): FindSongResponse
 
     @GET("trending")
     suspend fun getTrending(): TrendingResponse
@@ -152,4 +159,9 @@ interface DownloadApi {
 
     @DELETE("downloaded/{filename}")
     suspend fun deleteDownloaded(@Path("filename") filename: String): Response<ResponseBody>
+}
+
+interface AppConfigApi {
+    @GET("appconfig")
+    suspend fun getConfig(): com.polymath.musicplayer.data.AppConfig
 }

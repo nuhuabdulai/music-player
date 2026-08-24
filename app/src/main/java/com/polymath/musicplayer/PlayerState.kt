@@ -8,8 +8,10 @@ import com.polymath.musicplayer.api.ApiClient
 import com.polymath.musicplayer.model.OnlineSong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -29,6 +31,18 @@ object PlayerState {
     private var _currentSong: OnlineSong? = null
     private var _isPlaying = false
     private var _isPreparing = false
+
+    // Known tempos (videoId -> BPM) for pitch-matched DJ blending
+    private val bpmMap = java.util.concurrent.ConcurrentHashMap<String, Float>()
+
+    /** Register a track's tempo so crossfades can pitch-match. */
+    @Synchronized fun registerBpm(videoId: String?, bpm: Float) {
+        if (videoId.isNullOrBlank() || bpm <= 0) return
+        bpmMap[videoId] = bpm
+    }
+
+    fun knownBpm(videoId: String?): Float? =
+        videoId?.let { bpmMap[it] }?.takeIf { it > 0 }
 
     private var queue = mutableListOf<Pair<String, OnlineSong>>()
     private var queueIndex = -1
@@ -116,6 +130,7 @@ object PlayerState {
             val newHistory = if (existing.isBlank()) entry
             else "$entry|||${existing.split("|||").filter { it.isNotBlank() && !it.startsWith(song.id + ":::") }.take(49).joinToString("|||")}"
             prefs.edit().putString("history_json", newHistory).apply()
+            SyncManager.schedulePush(ctx)
         } catch (_: Exception) {}
     }
 
@@ -403,6 +418,31 @@ object PlayerState {
         try { old?.release() } catch (_: Exception) {}
     }
 
+    /**
+     * Full shutdown for "Exit": pause, release the engine, clear state and
+     * notify listeners so the service can tear down its notification.
+     */
+    @Synchronized fun stopAll() {
+        try { cancelCrossfade() } catch (_: Exception) {}
+        val mp = mediaPlayer
+        mediaPlayer = null
+        try {
+            mainHandler.post {
+                try { if (mp?.isPlaying == true) mp.stop() } catch (_: Exception) {}
+                try { mp?.release() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+        _isPlaying = false
+        _isPreparing = false
+        _currentSong = null
+        queueIndex = -1
+        stopProgressUpdates()
+        listeners.forEach {
+            it.onPlaybackStateChanged(false)
+            it.onSongChanged(null)
+        }
+    }
+
     private fun createPlayer(url: String, song: OnlineSong): MediaPlayer {
         val player = MediaPlayer()
         player.apply {
@@ -572,6 +612,19 @@ object PlayerState {
                 // Just prepare it at volume 0 - don't start yet
                 // The crossfade trigger will start it
                 fp.setVolume(0f, 0f)
+                // DJ pitch-match: nudge incoming track's tempo toward the
+                // outgoing one (max ±6%, vinyl-style pitch fader)
+                try {
+                    val curBpm = _currentSong?.videoId?.let { bpmMap[it] }
+                    val nxtBpm = nextSong.videoId?.let { bpmMap[it] }
+                    if (curBpm != null && nxtBpm != null && curBpm > 0 && nxtBpm > 0) {
+                        val ratio = (curBpm / nxtBpm).toFloat().coerceIn(0.94f, 1.06f)
+                        if (kotlin.math.abs(ratio - 1f) > 0.005f) {
+                            fp.playbackParams = fp.playbackParams.setSpeed(ratio)
+                            CrashLogger.log("CROSSFADE", extra = "pitch-match: ${curBpm}->${nxtBpm} BPM, speed=$ratio")
+                        }
+                    }
+                } catch (_: Exception) {}
                 CrashLogger.log("PlayerState", extra = "Fade player PREPPED and ready for: ${nextSong.title}")
             }
             setOnErrorListener { fp, what, extra ->
@@ -690,8 +743,108 @@ object PlayerState {
 
     private fun autoplaySimilarSongs() {
         val current = _currentSong ?: return
+        CrashLogger.log("PlayerState", extra = "Autoplay: building personalized extension")
+
+        val ctx = appContext
+        if (ctx == null) { fallbackSearchSimilar(current); return }
+        AppScope.scope.launch {
+            // Smart path first: taste-based recommendations from the cloud profile.
+            try {
+                val base = ApiClient.getServerUrl()
+                val body = JSONObject().apply {
+                    put("deviceId", SyncManager.deviceId(ctx))
+                    put("limit", 8)
+                    // never suggest songs this phone already has saved offline
+                    put("downloaded", org.json.JSONArray(
+                        OfflineDownloadManager.getDownloadedSongs(ctx).mapNotNull { it.videoId }))
+                }.toString().toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()!!)
+                val req = Request.Builder()
+                    .url("$base/ai/recommend")
+                    .header("ngrok-skip-browser-warning", "true")
+                    .post(body).build()
+                val resp = httpClient.newCall(req).execute()
+                resp.use { r ->
+                    val json = if (r.isSuccessful) JSONObject(r.body?.string() ?: "{}") else JSONObject()
+                    val tracks = json.optJSONArray("tracks")
+                    val appended = mutableListOf<Pair<String, OnlineSong>>()
+                    if (tracks != null) {
+                        for (i in 0 until minOf(tracks.length(), 8)) {
+                            val t = tracks.getJSONObject(i)
+                            val vid = t.optString("videoId")
+                            val title = t.optString("title")
+                            if (vid.isBlank() || title.isBlank()) continue
+                            appended.add(vid to OnlineSong(
+                                id = "yt_$vid", title = title,
+                                artist = t.optString("artist", "Unknown"),
+                                artworkUrl = t.optString("thumbnail"),
+                                audioUrl = "",
+                                durationMs = t.optLong("duration_s") * 1000,
+                                source = "Autoplay", videoId = vid
+                            ))
+                        }
+                    }
+                    if (appended.isNotEmpty()) {
+                        CrashLogger.log("PlayerState", extra = "Smart autoplay: added ${appended.size} personalized songs")
+                        withContext(Dispatchers.Main) {
+                            synchronized(this@PlayerState) {
+                                queue.addAll(appended)
+                                queueIndex = queue.size - appended.size - 1
+                            }
+                            listeners.forEach { it.onPlaybackStateChanged(true) }
+                            playNext()
+                        }
+                        return@launch
+                    }
+                }
+            } catch (e: Exception) {
+                CrashLogger.log("PlayerState", extra = "Smart autoplay failed (${e.message}); trying offline shuffle")
+                withContext(Dispatchers.Main) {
+                    if (!offlineShuffle()) {
+                        fallbackSearchSimilar(current)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Fully offline radio: shuffle downloaded songs that weren't played
+     * recently. Returns false if there's nothing usable on the device.
+     */
+    @Synchronized private fun offlineShuffle(): Boolean {
+        val ctx = appContext ?: return false
+        try {
+            val recentIds = ctx.getSharedPreferences("play_history", android.content.Context.MODE_PRIVATE)
+                .getString("history_json", "")?.split("|||")
+                ?.take(8)?.mapNotNull { it.split(":::").getOrNull(0) }?.toSet() ?: emptySet()
+
+            val pool = OfflineDownloadManager.getDownloadedSongs(ctx)
+                .filter { it.videoId == null || it.videoId !in recentIds }
+                .ifEmpty { OfflineDownloadManager.getDownloadedSongs(ctx) }
+            if (pool.isEmpty()) return false
+
+            val newSongs = pool.shuffled().mapNotNull { d ->
+                val vid = d.videoId ?: return@mapNotNull null
+                val path = OfflineDownloadManager.getLocalFilePath(ctx, vid) ?: return@mapNotNull null
+                vid to OnlineSong(d.id, d.title, d.artist, d.artworkUrl, path,
+                    d.durationMs, "Offline", videoId = vid)
+            }.ifEmpty { return false }
+
+            queue.addAll(newSongs)
+            queueIndex = queue.size - newSongs.size - 1
+            CrashLogger.log("PlayerState", extra = "Offline autoplay: added ${newSongs.size} local songs")
+            listeners.forEach { it.onPlaybackStateChanged(true) }
+            playNext()
+            return true
+        } catch (e: Exception) {
+            CrashLogger.log("PlayerState", extra = "offlineShuffle failed: ${e.message}")
+            return false
+        }
+    }
+
+    private fun fallbackSearchSimilar(current: OnlineSong) {
         val query = "${current.artist} ${current.title}"
-        CrashLogger.log("PlayerState", extra = "Autoplay: searching similar to '${current.title}' by ${current.artist}")
+        CrashLogger.log("PlayerState", extra = "Autoplay fallback: searching '${query}'")
         
         AppScope.scope.launch {
             try {

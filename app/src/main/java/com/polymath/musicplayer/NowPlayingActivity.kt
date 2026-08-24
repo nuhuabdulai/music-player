@@ -142,6 +142,40 @@ class NowPlayingActivity : AppCompatActivity(), PlayerState.Listener {
 
         downloadBtn = findViewById(R.id.npDownload)
         downloadBtn.setOnClickListener { downloadCurrentSong() }
+
+        val shareBtn = findViewById<ImageButton>(R.id.npShare)
+        shareBtn.setOnClickListener {
+            val s = PlayerState.currentSong ?: return@setOnClickListener
+            val text = "\uD83C\uDFA7 ${s.title} — ${s.artist}\n\nListen on Dhopes Music"
+            try {
+                startActivity(
+                    android.content.Intent.createChooser(
+                        android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, text)
+                            setPackage("com.whatsapp")
+                        }, "Share"))
+            } catch (_: Exception) {
+                startActivity(android.content.Intent.createChooser(
+                    android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_TEXT, text)
+                    }, "Share"))
+            }
+        }
+
+        val favBtn = findViewById<ImageButton>(R.id.npFavorite)
+        favBtn.setOnClickListener {
+            PlayerState.currentSong?.let { song ->
+                val nowFav = FavoritesManager.toggleFavorite(this, song)
+                favBtn.setImageResource(
+                    if (nowFav) R.drawable.ic_favorite_filled else R.drawable.ic_favorite_border)
+                favBtn.setColorFilter(
+                    if (nowFav) 0xFFE91E63.toInt() else 0xFFB3B3B3.toInt())
+                Toast.makeText(this, if (nowFav) "Added to favorites" else "Removed from favorites",
+                    Toast.LENGTH_SHORT).show()
+            }
+        }
         OfflineDownloadManager.addDownloadListener(downloadListener)
 
         findViewById<View>(R.id.npBack).setOnClickListener { finish() }
@@ -234,6 +268,7 @@ class NowPlayingActivity : AppCompatActivity(), PlayerState.Listener {
         runOnUiThread {
             updateUI(song)
             updateDownloadIcon()
+            updateFavoriteIcon(song)
             syncedLines = emptyList()
             currentHighlight = -1
             lyricsAdapter = null
@@ -241,6 +276,34 @@ class NowPlayingActivity : AppCompatActivity(), PlayerState.Listener {
             noLyricsText.visibility = View.GONE
             if (song?.videoId != null) fetchLyrics(song)
         }
+    }
+
+    private fun updateFavoriteIcon(song: OnlineSong?) {
+        val shareBtn = findViewById<ImageButton>(R.id.npShare)
+        shareBtn.setOnClickListener {
+            val s = PlayerState.currentSong ?: return@setOnClickListener
+            val text = "\uD83C\uDFA7 ${s.title} — ${s.artist}\n\nListen on Dhopes Music"
+            try {
+                startActivity(
+                    android.content.Intent.createChooser(
+                        android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, text)
+                            setPackage("com.whatsapp")
+                        }, "Share"))
+            } catch (_: Exception) {
+                startActivity(android.content.Intent.createChooser(
+                    android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_TEXT, text)
+                    }, "Share"))
+            }
+        }
+
+        val favBtn = findViewById<ImageButton>(R.id.npFavorite) ?: return
+        val isFav = song != null && FavoritesManager.isFavorite(this, song.id)
+        favBtn.setImageResource(if (isFav) R.drawable.ic_favorite_filled else R.drawable.ic_favorite_border)
+        favBtn.setColorFilter(if (isFav) 0xFFE91E63.toInt() else 0xFFB3B3B3.toInt())
     }
 
     override fun onPlaybackStateChanged(isPlaying: Boolean) {

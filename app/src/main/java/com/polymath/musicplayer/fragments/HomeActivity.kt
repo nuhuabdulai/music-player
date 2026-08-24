@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.ImageButton
@@ -68,6 +69,9 @@ class HomeActivity : AppCompatActivity(), PlayerState.Listener, MusicService.OnS
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.polymath.musicplayer.CrashLogger.init(this)
+        com.polymath.musicplayer.AppUpdater.maybeCheckForUpdate(this)
+        com.polymath.musicplayer.SyncManager.syncNow(this)
+        Thread { com.polymath.musicplayer.EqManager.apply(this, com.polymath.musicplayer.EqManager.load(this)) }.start()
         setContentView(R.layout.activity_home)
 
         bottomNav = findViewById(R.id.bottomNav)
@@ -104,12 +108,12 @@ class HomeActivity : AppCompatActivity(), PlayerState.Listener, MusicService.OnS
             bounce(it)
         }
 
-        miniPlayerBar.setOnClickListener {
-            if (PlayerState.currentSong != null) {
+        fun openNowPlaying() {
+            if (PlayerState.currentSong != null || musicService?.currentSong() != null) {
                 miniPlayerBar.animate()
                     .translationY(200f).alpha(0f).setDuration(200)
                     .withEndAction {
-                        startActivity(Intent(this, NowPlayingActivity::class.java))
+                        startActivity(Intent(this@HomeActivity, NowPlayingActivity::class.java))
                         handler.postDelayed({
                             miniPlayerBar.translationY = 0f
                             miniPlayerBar.alpha = 1f
@@ -117,6 +121,27 @@ class HomeActivity : AppCompatActivity(), PlayerState.Listener, MusicService.OnS
                     }.start()
             }
         }
+
+        // Swipe up (or tap) the mini bar to expand the full player
+        val swipeUpDetector = android.view.GestureDetector(this,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onFling(
+                    e1: MotionEvent?, e2: MotionEvent,
+                    velocityX: Float, velocityY: Float
+                ): Boolean {
+                    return if (velocityY < -1200f && kotlin.math.abs(velocityX) < kotlin.math.abs(velocityY) / 2) {
+                        openNowPlaying()
+                        true
+                    } else false
+                }
+            }
+        )
+        miniPlayerBar.setOnTouchListener { _, event ->
+            swipeUpDetector.onTouchEvent(event)
+            false // let clicks pass through
+        }
+
+        miniPlayerBar.setOnClickListener { openNowPlaying() }
 
         PlayerState.init(this)
         com.polymath.musicplayer.ServerConfig.registerNetworkCallback(this)

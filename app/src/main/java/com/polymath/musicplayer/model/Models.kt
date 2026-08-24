@@ -52,6 +52,20 @@ data class ExtractorSearchResponse(
     @SerializedName("songs") val songs: List<ExtractorSong>
 )
 
+data class FindSongResponse(
+    @SerializedName("source") val source: String? = null,
+    @SerializedName("songs") val songs: List<ExtractorSong> = emptyList(),
+    @SerializedName("confidence") val confidence: Int? = null,
+    @SerializedName("note") val note: String? = null,
+    @SerializedName("matched_local") val matchedLocal: LocalAudioMatch? = null
+)
+
+data class LocalAudioMatch(
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("artist") val artist: String? = null,
+    @SerializedName("file") val file: String? = null
+)
+
 data class ExtractorSong(
     @SerializedName("id") val id: String,
     @SerializedName("title") val title: String,
@@ -339,3 +353,4 @@ data class TrendingResponse(
 data class BrowseResponse(
     @SerializedName("songs") val songs: List<ExtractorSong>
 )
+

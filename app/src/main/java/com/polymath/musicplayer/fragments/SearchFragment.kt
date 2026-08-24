@@ -2,6 +2,7 @@ package com.polymath.musicplayer.fragments
 
 import android.content.Context
 import android.os.Bundle
+import androidx.fragment.app.viewModels
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -23,13 +24,18 @@ import com.polymath.musicplayer.PlayerState
 import com.polymath.musicplayer.R
 import com.polymath.musicplayer.adapter.OnlineSongAdapter
 import com.polymath.musicplayer.api.ApiClient
+import com.polymath.musicplayer.data.MusicRepository
 import com.polymath.musicplayer.model.ExtractorSong
 import com.polymath.musicplayer.model.OnlineSong
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.RequestBody.Companion.asRequestBody
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class SearchFragment : Fragment() {
+
+    private val vm: com.polymath.musicplayer.ui.SearchViewModel by viewModels()
 
     private lateinit var recyclerView: RecyclerView
     private lateinit var genreRecycler: RecyclerView
@@ -43,7 +49,11 @@ class SearchFragment : Fragment() {
     private lateinit var recentLabel: TextView
     private lateinit var searchInput: EditText
     private lateinit var lyricsSearchBtn: ImageButton
+    private lateinit var singSearchBtn: ImageButton
+    private lateinit var findSongBanner: android.widget.TextView
     private var searchByLyrics = false
+    private var mediaRecorder: android.media.MediaRecorder? = null
+    private val recordHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private val prefs by lazy { requireContext().getSharedPreferences("search_history", Context.MODE_PRIVATE) }
 
@@ -174,11 +184,27 @@ class SearchFragment : Fragment() {
         }
 
         lyricsSearchBtn = view.findViewById(R.id.lyricsSearchBtn)
+        singSearchBtn = view.findViewById(R.id.singSearchBtn)
+        singSearchBtn.setOnClickListener {
+            if (mediaRecorder != null) { stopRecordingAndMatch(); return@setOnClickListener }
+            if (androidx.core.content.ContextCompat.checkSelfPermission(requireContext(), android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                startRecording()
+            } else {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 771)
+            }
+        }
+        findSongBanner = view.findViewById(R.id.findSongBanner)
+        findSongBanner.setOnClickListener {
+            if (!searchByLyrics) lyricsSearchBtn.performClick()
+            searchInput.requestFocus()
+            searchInput.setSelection(searchInput.text.length)
+        }
         lyricsSearchBtn.setOnClickListener {
             searchByLyrics = !searchByLyrics
             lyricsSearchBtn.alpha = if (searchByLyrics) 1.0f else 0.5f
             if (searchByLyrics) {
-                searchInput.hint = "Search by lyrics..."
+                searchInput.hint = "Lyrics or describe the song..."
+                android.widget.Toast.makeText(context, "Type lyrics you remember, or describe the song and AI will find it", android.widget.Toast.LENGTH_LONG).show()
             } else {
                 searchInput.hint = "Search songs, artists..."
             }
@@ -193,6 +219,7 @@ class SearchFragment : Fragment() {
                     recyclerView.visibility = View.GONE
                     searchHint.visibility = View.GONE
                     progressBar.visibility = View.GONE
+                    if (::findSongBanner.isInitialized) findSongBanner.visibility = View.VISIBLE
                 }
             }
         })
@@ -204,23 +231,23 @@ class SearchFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        releaseRecorder()
         OfflineDownloadManager.removeDownloadListener(downloadListener)
     }
 
     private fun loadTrending() {
-        AppScope.scope.launch {
-            try {
-                val resp = ApiClient.extractorApi.getTrending()
-                withContext(Dispatchers.Main) {
-                    if (!isAdded || context == null) return@withContext
-                    if (resp.songs.isNotEmpty()) {
-                        trendingLabel.visibility = View.VISIBLE
-                        trendingRecycler.visibility = View.VISIBLE
-                        trendingSongsList = resp.songs
+        viewLifecycleOwner.lifecycleScope.launch {
+            vm.trending.collect { resp ->
+                if (!isAdded || context == null) return@collect
+                if (resp?.songs?.isNotEmpty() == true) {
+                    trendingLabel.visibility = View.VISIBLE
+                    trendingRecycler.visibility = View.VISIBLE
+                    trendingSongsList = resp.songs
+                    if (trendingRecycler.adapter == null) {
                         trendingRecycler.adapter = TrendingAdapter(resp.songs) { song -> playTrendingSong(song) }
                     }
                 }
-            } catch (_: Exception) {}
+            }
         }
     }
 
@@ -230,6 +257,7 @@ class SearchFragment : Fragment() {
         browseSection.visibility = View.GONE
         recyclerView.visibility = View.GONE
         searchHint.visibility = View.GONE
+        findSongBanner.visibility = View.GONE
 
         saveToHistory(query)
         recentRecycler.adapter = RecentAdapter(loadHistory()) { q ->
@@ -237,23 +265,106 @@ class SearchFragment : Fragment() {
             performSearch(q)
         }
 
+        vm.search(query, searchByLyrics)
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            vm.results.collect { state ->
+                if (!isAdded || context == null || state.query != query) return@collect
+                progressBar.visibility = View.GONE
+                when {
+                    state.loading -> progressBar.visibility = View.VISIBLE
+                    state.error != null -> {
+                        searchHint.text = state.error
+                        searchHint.visibility = View.VISIBLE
+                    }
+                    state.songs.isEmpty() -> {
+                        searchHint.text = if (searchByLyrics)
+                            "Couldn't identify \"$query\".\nTry more lyrics, or describe the melody, mood, era or video."
+                        else "No results for \"$query\""
+                        searchHint.visibility = View.VISIBLE
+                    }
+                    else -> {
+                        if (state.aiMatch != null) {
+                            searchHint.text = state.aiMatch
+                            searchHint.visibility = View.VISIBLE
+                        }
+                        recyclerView.visibility = View.VISIBLE
+                        adapter.updateSongs(state.songs)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startRecording() {
+        try {
+            val outFile = java.io.File(requireContext().cacheDir, "sing_match.m4a")
+            if (outFile.exists()) outFile.delete()
+            mediaRecorder = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                android.media.MediaRecorder(requireContext())
+            } else {
+                @Suppress("DEPRECATION") android.media.MediaRecorder()
+            }
+            mediaRecorder?.apply {
+                setAudioSource(android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                setAudioSamplingRate(44100)
+                setAudioEncodingBitRate(128000)
+                setMaxDuration(10000)
+                setOutputFile(outFile.absolutePath)
+                setOnInfoListener { _, what, _ -> if (what == android.media.MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) stopRecordingAndMatch() }
+                prepare()
+                start()
+            }
+            findSongBanner.visibility = View.VISIBLE
+            browseSection.visibility = View.GONE
+            recyclerView.visibility = View.GONE
+            searchHint.text = "🎤 Listening for 10 seconds... play the song near the phone"
+            searchHint.visibility = View.VISIBLE
+            singSearchBtn.alpha = 0.3f
+            recordHandler.postDelayed({ if (mediaRecorder != null) stopRecordingAndMatch() }, 11000)
+        } catch (e: Exception) {
+            Toast.makeText(context, "Mic error: ${e.message}", Toast.LENGTH_SHORT).show()
+            releaseRecorder()
+        }
+    }
+
+    private fun stopRecordingAndMatch() {
+        val recorder = mediaRecorder ?: return
+        mediaRecorder = null
+        recordHandler.removeCallbacksAndMessages(null)
+        try { recorder.stop() } catch (_: Exception) {}
+        recorder.release()
+        singSearchBtn.alpha = 1.0f
+        searchHint.text = "Identifying..."
+        progressBar.visibility = View.VISIBLE
+        val audioFile = java.io.File(requireContext().cacheDir, "sing_match.m4a")
+        if (!audioFile.exists() || audioFile.length() < 2000) {
+            progressBar.visibility = View.GONE
+            searchHint.text = "Didn't catch that. Try again closer to the speaker."
+            return
+        }
         AppScope.scope.launch {
             try {
-                val searchCall = if (searchByLyrics) {
-                    ApiClient.extractorApi.searchByLyrics(query)
-                } else {
-                    ApiClient.extractorApi.search(query)
-                }
-                val response = searchCall
-                val songs = response.songs.map { it.toOnlineSong() }
-
+                val body = audioFile.asRequestBody("application/octet-stream".toMediaTypeOrNull())
+                val found = withContext(Dispatchers.IO) { ApiClient.extractorApi.findSongByAudio(body) }
+                val songs = found.songs.map { it.toOnlineSong() }
                 withContext(Dispatchers.Main) {
                     if (!isAdded || context == null) return@withContext
                     progressBar.visibility = View.GONE
                     if (songs.isEmpty()) {
-                        searchHint.text = "No results for \"$query\""
+                        searchHint.text = "Couldn't identify that audio.\nPlay the actual song loudly near the mic for best results."
                         searchHint.visibility = View.VISIBLE
+                        findSongBanner.visibility = View.VISIBLE
                     } else {
+                        searchHint.text = when (found.source) {
+                            "audio_guess" -> "Not sure — is it one of these?"
+                            "audio_speed" -> found.note ?: "Matched a sped-up/slowed version"
+                            "online" -> "Found online: ${found.matchedLocal?.title ?: ""} (${found.confidence ?: 0}%)"
+                            else -> "Matched: ${found.matchedLocal?.title ?: found.songs.firstOrNull()?.title ?: ""} (${found.confidence ?: 0}% sure)"
+                        }
+                        searchHint.visibility = View.VISIBLE
                         recyclerView.visibility = View.VISIBLE
                         adapter.updateSongs(songs)
                     }
@@ -262,10 +373,30 @@ class SearchFragment : Fragment() {
                 withContext(Dispatchers.Main) {
                     if (!isAdded || context == null) return@withContext
                     progressBar.visibility = View.GONE
-                    searchHint.text = "Search failed: ${e.message}"
+                    searchHint.text = "Identification failed: ${e.message}"
                     searchHint.visibility = View.VISIBLE
+                    findSongBanner.visibility = View.VISIBLE
                 }
             }
+        }
+    }
+
+    private fun releaseRecorder() {
+        recordHandler.removeCallbacksAndMessages(null)
+        mediaRecorder?.let {
+            try { it.stop() } catch (_: Exception) {}
+            try { it.release() } catch (_: Exception) {}
+        }
+        mediaRecorder = null
+        singSearchBtn.alpha = 1.0f
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 771 && grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            startRecording()
+        } else if (requestCode == 771) {
+            Toast.makeText(context, "Microphone permission needed to identify songs", Toast.LENGTH_LONG).show()
         }
     }
 

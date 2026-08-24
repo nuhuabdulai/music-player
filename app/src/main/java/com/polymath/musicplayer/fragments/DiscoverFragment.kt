@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.wifi.WifiManager
 import android.os.Bundle
+import androidx.fragment.app.viewModels
 import android.os.PowerManager
 import android.view.LayoutInflater
 import android.view.View
@@ -34,12 +35,15 @@ import com.polymath.musicplayer.R
 import com.polymath.musicplayer.adapter.OnlineSongAdapter
 import com.polymath.musicplayer.adapter.SimilarArtistAdapter
 import com.polymath.musicplayer.api.ApiClient
+import com.polymath.musicplayer.data.MusicRepository
 import com.polymath.musicplayer.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class DiscoverFragment : Fragment() {
+
+    private val vm: com.polymath.musicplayer.ui.DiscoverViewModel by viewModels()
 
     private lateinit var recyclerView: RecyclerView
     private lateinit var adapter: OnlineSongAdapter
@@ -182,8 +186,9 @@ class DiscoverFragment : Fragment() {
         showLoading()
         AppScope.scope.launch {
             try {
-                val lastFmResult = try { withContext(Dispatchers.IO) { ApiClient.lastFmApi.getArtistInfo(query) } } catch (e: Exception) { null }
-                val mbResult = try { withContext(Dispatchers.IO) { ApiClient.musicBrainzApi.search(query, "artist", 5) } } catch (e: Exception) { null }
+                val bundle = vm.fetchArtistBundle(query)
+                val lastFmResult = bundle?.lastFm
+                val mbResult = bundle?.musicBrainz
 
                 withContext(Dispatchers.Main) {
                     if (!isAdded || context == null) return@withContext
@@ -210,8 +215,7 @@ class DiscoverFragment : Fragment() {
                     }
                 }
 
-                val tag = lastFmTags[currentTabType] ?: "pop"
-                val similarResponse = try { withContext(Dispatchers.IO) { ApiClient.lastFmApi.getSimilarArtists(query, 12) } } catch (e: Exception) { null }
+                val similarResponse = vm.fetchSimilar(query)
                 val similar = similarResponse?.similarArtists?.artist ?: emptyList()
                 if (similar.isNotEmpty()) {
                     withContext(Dispatchers.Main) {
@@ -264,7 +268,7 @@ class DiscoverFragment : Fragment() {
     private fun searchOnline(query: String) {
         AppScope.scope.launch {
             try {
-                val response = ApiClient.extractorApi.search(query)
+                val response = MusicRepository.search(requireContext(), query) ?: return@launch
                 val songs = response.songs.map { it.toOnlineSong() }
                 withContext(Dispatchers.Main) { showResults(songs) }
                 saveCache("search_${query.hashCode()}", songs)
@@ -304,7 +308,7 @@ class DiscoverFragment : Fragment() {
 
                 // Try Last.fm in background, but don't fail the whole screen if it 500s
                 try {
-                    val lastFmArtists = withContext(Dispatchers.IO) { ApiClient.lastFmApi.getTopArtistsByTag(tag, 12) }
+                    val lastFmArtists = MusicRepository.topArtistsByTag(requireContext(), tag, 12)
                     val artists = lastFmArtists?.topArtists?.artist ?: emptyList()
                     if (artists.isNotEmpty()) {
                         withContext(Dispatchers.Main) { similarAdapter.updateArtists(artists) }
@@ -314,7 +318,7 @@ class DiscoverFragment : Fragment() {
                 }
 
                 // Load songs from main search - this is the most important part
-                val response = ApiClient.extractorApi.search(query)
+                val response = MusicRepository.search(requireContext(), query) ?: return@launch
                 val songs = response.songs.map { it.toOnlineSong() }
                 withContext(Dispatchers.Main) {
                     if (!isAdded || context == null) return@withContext

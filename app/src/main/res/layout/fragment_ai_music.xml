@@ -1,231 +1,74 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/green_primary"
-    android:fillViewport="true">
+    android:orientation="vertical"
+    android:background="@color/background_dark"
+    android:padding="12dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="AI DJ"
+        android:textColor="@color/green_accent"
+        android:textSize="22sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Describe a vibe — I'll build the playlist from real songs"
+        android:textColor="@color/text_muted"
+        android:textSize="13sp"
+        android:layout_marginBottom="8dp" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/aiChatRecycler"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingBottom="8dp" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/aiQuickRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingTop="6dp" />
+    </HorizontalScrollView>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="16dp">
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginTop="6dp">
 
-        <TextView
-            android:layout_width="match_parent"
+        <EditText
+            android:id="@+id/aiChatInput"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:text="AI Music Generator"
-            android:textColor="@color/green_accent"
-            android:textSize="24sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="4dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Describe the music you want and AI will create it"
-            android:textColor="@color/text_muted"
+            android:layout_weight="1"
+            android:hint="e.g. afrobeats for a road trip"
+            android:inputType="textCapSentences"
+            android:maxLines="3"
             android:textSize="14sp"
-            android:layout_marginBottom="12dp" />
+            android:background="@drawable/bg_edit_text"
+            android:padding="12dp" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Quick Presets"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="6dp" />
-
-        <com.google.android.material.chip.ChipGroup
-            android:id="@+id/aiPresetGroup"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            app:singleSelection="true"
-            android:layout_marginBottom="12dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Custom Description"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="6dp" />
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="e.g. Deep space ambient with soft pads..."
-            android:layout_marginBottom="12dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/aiPromptInput"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:maxLines="3"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_dim" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Mood / Intensity"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="4dp" />
-
-        <com.google.android.material.chip.ChipGroup
-            android:id="@+id/aiIntensityGroup"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            app:singleSelection="true"
-            android:layout_marginBottom="12dp">
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/aiIntensityLow"
-                style="@style/Widget.MaterialComponents.Chip.Choice"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Low / Calm"
-                android:textColor="@color/text_primary"
-                app:chipBackgroundColor="@color/green_surface" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/aiIntensityMedium"
-                style="@style/Widget.MaterialComponents.Chip.Choice"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Medium"
-                android:textColor="@color/text_primary"
-                app:chipBackgroundColor="@color/green_surface" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/aiIntensityHigh"
-                style="@style/Widget.MaterialComponents.Chip.Choice"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="High / Energetic"
-                android:textColor="@color/text_primary"
-                app:chipBackgroundColor="@color/green_surface" />
-        </com.google.android.material.chip.ChipGroup>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Duration"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="2dp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:layout_marginBottom="16dp">
-
-            <com.google.android.material.slider.Slider
-                android:id="@+id/aiDurationSlider"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:valueFrom="30"
-                android:valueTo="120"
-                android:stepSize="10"
-                app:thumbColor="@color/green_accent"
-                app:trackColorActive="@color/green_accent"
-                app:trackColorInactive="@color/slider_track_inactive" />
-
-            <TextView
-                android:id="@+id/aiDurationLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="1m 0s"
-                android:textColor="@color/green_accent"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                android:paddingStart="8dp" />
-        </LinearLayout>
-
-        <Button
-            android:id="@+id/aiGenerateBtn"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:text="Generate Music"
-            android:textAllCaps="false"
-            android:textSize="16sp"
-            android:textColor="@color/text_primary"
-            android:background="@drawable/btn_accent"
-            android:layout_marginBottom="16dp" />
-
-        <ProgressBar
-            android:id="@+id/aiProgress"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            style="@android:style/Widget.ProgressBar.Horizontal"
-            android:indeterminate="true"
-            android:visibility="gone"
-            android:layout_marginBottom="8dp" />
-
-        <TextView
-            android:id="@+id/aiStatusText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textColor="@color/text_muted"
-            android:textSize="13sp"
-            android:gravity="center"
-            android:visibility="gone"
-            android:layout_marginBottom="12dp" />
-
-        <LinearLayout
-            android:id="@+id/aiPlayerControls"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:background="@drawable/card_bg"
-            android:padding="12dp"
-            android:visibility="gone">
-
-            <ImageButton
-                android:id="@+id/aiPlayPauseBtn"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:src="@drawable/ic_play"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:scaleType="centerInside"
-                android:contentDescription="Play"
-                android:layout_marginEnd="12dp" />
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/aiTrackTitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold"
-                    android:singleLine="true" />
-
-                <TextView
-                    android:id="@+id/aiTrackArtist"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/text_muted"
-                    android:textSize="12sp"
-                    android:singleLine="true" />
-            </LinearLayout>
-        </LinearLayout>
-
+        <ImageButton
+            android:id="@+id/aiChatSend"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_album_art_rounded"
+            android:contentDescription="Send"
+            android:src="@drawable/ic_skip_next" />
     </LinearLayout>
-</ScrollView>
+</LinearLayout>

@@ -47,6 +47,16 @@
             app:tint="@color/green_accent" />
 
         <ImageButton
+            android:id="@+id/singSearchBtn"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_mic"
+            android:scaleType="centerInside"
+            android:contentDescription="Sing or play the song to find it"
+            app:tint="@color/green_accent" />
+
+        <ImageButton
             android:id="@+id/lyricsSearchBtn"
             android:layout_width="40dp"
             android:layout_height="40dp"
@@ -58,6 +68,19 @@
             app:tint="@color/text_secondary" />
 
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/findSongBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="8dp"
+        android:padding="14dp"
+        android:background="@drawable/bg_search"
+        android:text="🎤  Can't remember the song?\nTap here, then type lyrics you remember — or just describe it and AI will find it"
+        android:textColor="@color/green_accent"
+        android:textSize="13sp"
+        android:lineSpacingExtra="3dp" />
 
     <FrameLayout
         android:layout_width="match_parent"

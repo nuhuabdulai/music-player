@@ -61,14 +61,15 @@ object GDriveTokenManager {
             return directToken
         }
 
-        // Fallback: try servers
+        // Fallback: try servers (resolved LAN server first, then remote tunnels)
         return withContext(Dispatchers.IO) {
-            val servers = listOf(
-                "https://finisher-coke-oppose.ngrok-free.dev",
-                "https://dhapes-music-server.onrender.com",
-                "http://127.0.0.1:3847",
-                "http://192.168.0.148:3847"
-            )
+            val servers = buildList {
+                runCatching { add(ServerConfig.getBaseUrl(context)) }
+                add("https://finisher-coke-oppose.ngrok-free.dev")
+                add("https://dhapes-music-server.onrender.com")
+                add("http://127.0.0.1:3847")
+                add("http://192.168.0.242:3847")
+            }.distinct()
             for (baseUrl in servers) {
                 try {
                     val conn = URL("$baseUrl/gdrive/token").openConnection() as HttpURLConnection

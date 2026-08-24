@@ -1,8 +1,10 @@
 package com.polymath.musicplayer
 
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -43,6 +45,8 @@ class SettingsActivity : AppCompatActivity() {
         val toolbar = findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
         toolbar?.setOnClickListener { finish() }
         toolbar?.setNavigationOnClickListener { finish() }
+        setupUpdateEasterEgg(toolbar)
+        setupServerSectionToggle()
 
         val customUrl = ServerConfig.getCustomUrl(this)
         val savedTunnel = getSharedPreferences("server_config", MODE_PRIVATE)
@@ -96,6 +100,7 @@ class SettingsActivity : AppCompatActivity() {
         """.trimMargin()
 
         setupPlaybackControls()
+        setupEqualizerEntry()
 
         findViewById<Button>(R.id.saveBtn).setOnClickListener {
             val url = serverUrlInput.text.toString().trim()
@@ -116,6 +121,173 @@ class SettingsActivity : AppCompatActivity() {
             Toast.makeText(this, "Using auto-detect", Toast.LENGTH_SHORT).show()
         }
 
+    }
+
+    private var eggTaps = 0
+    private var firstEggTapAt = 0L
+
+    /**
+     * Hidden manual update check: tap the "Settings" title 5x within 2.5s.
+     * The rest of the header still acts as back.
+     */
+    private fun setupUpdateEasterEgg(toolbar: androidx.appcompat.widget.Toolbar?) {
+        toolbar ?: return
+        val title = findToolbarTitle(toolbar) ?: return
+        title.setOnClickListener {
+            val now = System.currentTimeMillis()
+            if (now - firstEggTapAt > 2500L) { eggTaps = 0; firstEggTapAt = now }
+            if (++eggTaps >= 5) {
+                eggTaps = 0
+                Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
+                AppUpdater.forceCheck(this)
+            }
+        }
+    }
+
+    private fun findToolbarTitle(toolbar: android.view.ViewGroup): TextView? {
+        for (i in 0 until toolbar.childCount) {
+            val child = toolbar.getChildAt(i)
+            if (child is TextView && !child.text.isNullOrBlank()) return child
+        }
+        return null
+    }
+
+    private var serverTaps = 0
+    private var firstServerTapAt = 0L
+
+    /**
+     * The server-connection UI is hidden from regular users (auto-detect just
+     * works). Tap the PLAYBACK header 5x to reveal it for manual config.
+     */
+    private fun setupEqualizerEntry() {
+        val entry = findViewById<TextView>(R.id.eqStatus) ?: return
+        fun refresh() {
+            val s = EqManager.load(this)
+            entry.text = if (s.enabled) "ON — tap to adjust" else "Off — tap to enable"
+            entry.setTextColor(if (s.enabled) 0xFF10B981.toInt() else 0xFFB3B3B3.toInt())
+        }
+        refresh()
+        entry.setOnClickListener { showEqDialog { refresh() } }
+    }
+
+    private fun showEqDialog(onDone: () -> Unit) {
+        val ctx = this
+        val state = EqManager.load(ctx)
+        try {
+            val probe = android.media.audiofx.Equalizer(0, 0)
+            val bandCount = probe.numberOfBands.toInt()
+            val bandRange = probe.bandLevelRange
+            val presets = Array(probe.numberOfPresets.toInt()) { probe.getPresetName(it.toShort()) }
+
+            val layout = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(48, 32, 48, 8)
+            }
+            var enabled = state.enabled
+            var presetIdx = state.presetIndex
+            val levels = if (state.bandLevels.size == bandCount) state.bandLevels.copyOf()
+                else ShortArray(bandCount)
+            var bassStrength = state.bassStrength
+
+            val toggle = android.widget.Switch(ctx).apply { text = "Enable"; isChecked = enabled }
+            layout.addView(toggle)
+
+            val spinner = android.widget.Spinner(ctx).apply {
+                adapter = android.widget.ArrayAdapter(
+                    ctx, android.R.layout.simple_spinner_dropdown_item,
+                    arrayOf("Custom") + presets)
+                setSelection(if (presetIdx >= 0) presetIdx + 1 else 0)
+            }
+            layout.addView(spinner)
+
+            val bassLabel = TextView(ctx).apply {
+                text = "Bass boost: ${bassStrength / 10}%"
+                setPadding(0, 24, 0, 4)
+            }
+            val bassSeek = android.widget.SeekBar(ctx).apply {
+                max = 1000; progress = bassStrength
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        bassStrength = value
+                        bassLabel.text = "Bass boost: ${value / 10}%"
+                    }
+                    override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+                })
+            }
+            layout.addView(bassLabel); layout.addView(bassSeek)
+
+            val bandSeeks = mutableListOf<android.widget.SeekBar>()
+            for (b in 0 until bandCount) {
+                val label = TextView(ctx).apply {
+                    text = "Band $b: ${levels.getOrNull(b)?.toInt() ?: 0}"
+                    setPadding(0, 12, 0, 2)
+                }
+                val seek = android.widget.SeekBar(ctx).apply {
+                    min = bandRange[0].toInt(); max = bandRange[1].toInt()
+                    progress = levels.getOrNull(b)?.toInt() ?: 0
+                    setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
+                            if (!fromUser) return
+                            presetIdx = -1
+                            spinner.setSelection(0)
+                            levels[b] = value.toShort()
+                            label.text = "Band $b: $value"
+                        }
+                        override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+                    })
+                }
+                bandSeeks.add(seek)
+                layout.addView(label); layout.addView(seek)
+            }
+
+            spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p0: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    if (pos > 0) presetIdx = pos - 1 else if (presetIdx >= 0) presetIdx = -1
+                }
+                override fun onNothingSelected(p0: android.widget.AdapterView<*>?) {}
+            }
+
+            androidx.appcompat.app.AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Equalizer")
+                .setView(layout)
+                .setPositiveButton("Apply") { d: android.content.DialogInterface, w: Int ->
+                    val st = com.polymath.musicplayer.EqManager.State(
+                        enabled = true, presetIndex = presetIdx,
+                        bandLevels = levels, bassStrength = bassStrength)
+                    com.polymath.musicplayer.EqManager.apply(ctx, st)
+                    onDone()
+                }
+                .setNeutralButton("Turn off") { d: android.content.DialogInterface, w: Int ->
+                    com.polymath.musicplayer.EqManager.apply(ctx,
+                        com.polymath.musicplayer.EqManager.State(enabled = false))
+                    onDone()
+                }
+                .setNegativeButton("Cancel", null).show()
+            probe.release()
+        } catch (e: Exception) {
+            Toast.makeText(ctx, "Equalizer not available on this device", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun setupServerSectionToggle() {
+        val header = findViewById<TextView>(R.id.playbackHeader) ?: return
+        header.setOnClickListener {
+            val now = System.currentTimeMillis()
+            if (now - firstServerTapAt > 2500L) { serverTaps = 0; firstServerTapAt = now }
+            if (++serverTaps >= 5) {
+                serverTaps = 0
+                val section = findViewById<View>(R.id.serverSection)
+                val info = findViewById<View>(R.id.connectionInfoSection)
+                val reveal = section?.visibility != android.view.View.VISIBLE
+                section?.visibility = if (reveal) android.view.View.VISIBLE else android.view.View.GONE
+                info?.visibility = if (reveal) android.view.View.VISIBLE else android.view.View.GONE
+                Toast.makeText(this, if (reveal) "Server settings revealed" else "Server settings hidden",
+                    Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun setupPlaybackControls() {
