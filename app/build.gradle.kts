@@ -1,7 +1,30 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
+}
+
+// Secrets are loaded from gitignored files — never commit real credentials.
+//  - Signing:  keystore.properties (template: keystore.properties.example)
+//  - API keys: local.properties    (key: jamendoClientId)
+val keystoreProps = Properties()
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.inputStream().use { keystoreProps.load(it) }
+}
+
+fun signingProp(key: String, envVar: String): String =
+    keystoreProps.getProperty(key) ?: System.getenv(envVar) ?: ""
+
+val storeFilePath = signingProp("storeFile", "DHOPES_STORE_FILE")
+val hasReleaseSigning = storeFilePath.isNotBlank()
+
+val localProps = Properties()
+val localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.inputStream().use { localProps.load(it) }
 }
 
 android {
@@ -9,13 +32,17 @@ android {
     compileSdk = 34
 
     // One permanent signing key for ALL builds — updates then always install
-    // over old versions without "uninstall first" errors.
+    // over old versions without "uninstall first" errors. Credentials come
+    // from gitignored keystore.properties or DHOPES_* environment variables;
+    // builds fall back to the debug key when no release keystore is present.
     signingConfigs {
-        create("stable") {
-            storeFile = file("../keystore/dhopes-music.jks")
-            storePassword = "dhopes2026key"
-            keyAlias = "dhopes"
-            keyPassword = "dhopes2026key"
+        if (hasReleaseSigning) {
+            create("stable") {
+                storeFile = file(storeFilePath)
+                storePassword = signingProp("storePassword", "DHOPES_STORE_PASSWORD")
+                keyAlias = signingProp("keyAlias", "DHOPES_KEY_ALIAS")
+                keyPassword = signingProp("keyPassword", "DHOPES_KEY_PASSWORD")
+            }
         }
     }
 
@@ -25,15 +52,27 @@ android {
         targetSdk = 34
         versionCode = 50
         versionName = "1.32"
+
+        buildConfigField(
+            "String",
+            "JAMENDO_CLIENT_ID",
+            "\"${localProps.getProperty("jamendoClientId") ?: ""}\""
+        )
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("stable")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("stable")
+                            else signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("stable")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("stable")
+                            else signingConfigs.getByName("debug")
         }
     }
     compileOptions {

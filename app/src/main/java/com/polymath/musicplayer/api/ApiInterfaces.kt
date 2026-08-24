@@ -1,5 +1,6 @@
 package com.polymath.musicplayer.api
 
+import com.polymath.musicplayer.BuildConfig
 import com.polymath.musicplayer.model.*
 import retrofit2.Response
 import retrofit2.http.*
@@ -49,7 +50,10 @@ interface JamendoApi {
 
     companion object {
         const val BASE_URL = "https://api.jamendo.com/v3/"
-        const val CLIENT_ID = "b450a276"
+
+        // Injected via buildConfigField from local.properties (jamendoClientId).
+        // Never hardcode API keys in source control.
+        val CLIENT_ID: String = BuildConfig.JAMENDO_CLIENT_ID
     }
 }
 

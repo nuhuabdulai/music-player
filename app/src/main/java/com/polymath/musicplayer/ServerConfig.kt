@@ -14,9 +14,12 @@ object ServerConfig {
     private const val PREFS_NAME = "server_config"
     private const val KEY_CUSTOM_URL = "custom_server_url"
 
-    private val PERMANENT_URL = "https://finisher-coke-oppose.ngrok-free.dev"
-
+    // Primary public host: stable cloud deployment on a real domain.
     private val RENDER_URL = "https://dhapes-music-server.onrender.com"
+
+    // Secondary fallback only: self-hosted ngrok tunnel depends on one home
+    // machine staying online — too fragile to be the primary production backend.
+    private val NGROK_FALLBACK_URL = "https://finisher-coke-oppose.ngrok-free.dev"
 
     private val localCandidates = listOf(
         "127.0.0.1",
@@ -102,16 +105,7 @@ object ServerConfig {
             CrashLogger.log("ServerConfig", extra = "Custom URL dead: $custom")
         }
 
-        // 3. Try permanent ngrok URL (works from anywhere with internet)
-        CrashLogger.log("ServerConfig", extra = "Trying permanent ngrok: $PERMANENT_URL")
-        if (isServerAlive(PERMANENT_URL)) {
-            resolvedUrl = PERMANENT_URL
-            CrashLogger.log("ServerConfig", extra = "Permanent ngrok alive: $PERMANENT_URL")
-            return PERMANENT_URL
-        }
-        CrashLogger.log("ServerConfig", extra = "Permanent ngrok dead")
-
-        // 4. Try Render (metadata/search/lyrics/Drive/AI music - streaming may fail on cloud IPs)
+        // 3. Try Render first (stable cloud host; streaming may fail on cloud IPs)
         CrashLogger.log("ServerConfig", extra = "Trying Render: $RENDER_URL")
         if (isServerAlive(RENDER_URL)) {
             resolvedUrl = RENDER_URL
@@ -119,6 +113,16 @@ object ServerConfig {
             return RENDER_URL
         }
         CrashLogger.log("ServerConfig", extra = "Render dead")
+
+        // 4. Fall back to the ngrok tunnel (works from anywhere, but only while
+        //    the home machine and tunnel are up — not a primary dependency)
+        CrashLogger.log("ServerConfig", extra = "Trying ngrok fallback: $NGROK_FALLBACK_URL")
+        if (isServerAlive(NGROK_FALLBACK_URL)) {
+            resolvedUrl = NGROK_FALLBACK_URL
+            CrashLogger.log("ServerConfig", extra = "ngrok fallback alive: $NGROK_FALLBACK_URL")
+            return NGROK_FALLBACK_URL
+        }
+        CrashLogger.log("ServerConfig", extra = "ngrok fallback dead")
 
         // 5. Last resort: never fall back to localhost on a phone (only reachable via USB ADB reverse).
         // Return the public cloud URL but DO NOT cache it, so the next call re-runs full resolution.
@@ -153,7 +157,7 @@ object ServerConfig {
      * downloadable even when this device can't reach the home network.
      */
     fun updateCandidates(): List<String> =
-        localCandidates.map { "http://$it:3847" } + listOf(PERMANENT_URL, RENDER_URL)
+        localCandidates.map { "http://$it:3847" } + listOf(RENDER_URL, NGROK_FALLBACK_URL)
 
-    fun baseUrl(): String = resolvedUrl ?: PERMANENT_URL
+    fun baseUrl(): String = resolvedUrl ?: RENDER_URL
 }

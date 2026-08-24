@@ -124,8 +124,9 @@ object ApiClient {
 
     fun resolveServer(): String {
         val candidates = listOf(
-            Triple("https", "finisher-coke-oppose.ngrok-free.dev", 443),
             Triple("https", RENDER_HOST, 443),
+            // ngrok tunnel is a fallback only — depends on one home machine
+            Triple("https", "finisher-coke-oppose.ngrok-free.dev", 443),
             Triple("http", "127.0.0.1", 3847),
             Triple("http", "192.168.0.242", 3847),
             Triple("http", "192.168.0.148", 3847)
