@@ -50,8 +50,8 @@ android {
         applicationId = "com.polymath.musicplayer"
         minSdk = 26
         targetSdk = 34
-        versionCode = 50
-        versionName = "1.32"
+        versionCode = 51
+        versionName = "1.33"
 
         buildConfigField(
             "String",
