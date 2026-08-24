@@ -88,6 +88,7 @@ class MusicService : Service(), AudioManager.OnAudioFocusChangeListener, PlayerS
 
     fun setListener(l: OnSongChangedListener) { listener = l }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
         val p = ExoPlayer.Builder(this)
