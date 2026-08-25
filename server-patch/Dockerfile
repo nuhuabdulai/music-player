@@ -13,7 +13,7 @@ COPY package.json package-lock.json* ./
 RUN npm ci --only=production 2>/dev/null || npm install --only=production
 
 # Copy server code
-COPY server.js .ai-secret ./
+COPY server.js ./
 
 # Runtime user
 USER node

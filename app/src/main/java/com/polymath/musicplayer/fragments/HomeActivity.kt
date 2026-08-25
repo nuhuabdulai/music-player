@@ -146,17 +146,6 @@ class HomeActivity : AppCompatActivity(), PlayerState.Listener, MusicService.OnS
         PlayerState.init(this)
         com.polymath.musicplayer.ServerConfig.registerNetworkCallback(this)
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val url = com.polymath.musicplayer.ServerConfig.getBaseUrl(this@HomeActivity)
-                val parsed = java.net.URL(url)
-                val isHttps = parsed.protocol == "https"
-                val port = if (parsed.port > 0) parsed.port else if (isHttps) 443 else 80
-                com.polymath.musicplayer.api.ApiClient.setServer(parsed.host, port, isHttps)
-            } catch (_: Exception) {
-                try { com.polymath.musicplayer.api.ApiClient.setServer("dhapes-music-server.onrender.com", 443, true) } catch (_: Exception) {}
-            }
-        }
         com.polymath.musicplayer.GDriveTokenManager.init(this)
         com.polymath.musicplayer.LocalProxy.appContext = applicationContext
         com.polymath.musicplayer.LocalProxy.start()

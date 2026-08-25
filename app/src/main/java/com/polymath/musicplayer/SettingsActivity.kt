@@ -56,7 +56,7 @@ class SettingsActivity : AppCompatActivity() {
         } else if (savedTunnel != null) {
             serverUrlInput.setText(savedTunnel)
         }
-        currentServer.text = "Current: ${ApiClient.getServerUrl()}"
+        currentServer.text = runCatching { "Current: ${ServerConfig.baseUrl()}" }.getOrDefault("Current: (resolving…)")
 
         val useTunnelBtn = findViewById<Button>(R.id.useTunnelBtn)
         if (savedTunnel != null) {

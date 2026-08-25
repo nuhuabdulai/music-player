@@ -128,7 +128,7 @@ object AppUpdater {
     private suspend fun resolveUpdateSource(context: Context): Pair<String, VersionInfo>? {
         val sources = mutableListOf<String>()
         ServerConfig.getCustomUrl(context)?.let { sources.add(it) }
-        sources.addAll(ServerConfig.updateCandidates())
+        sources.addAll(ServerConfig.updateCandidates(context))
         for (base in sources.distinct()) {
             val info = withContext(Dispatchers.IO) { fetchVersionInfo(base.removeSuffix("/")) } ?: continue
             return base.removeSuffix("/") to info

@@ -16,7 +16,6 @@ import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.polymath.musicplayer.PlayerState
 import com.polymath.musicplayer.R
-import com.polymath.musicplayer.api.ApiClient
 import com.polymath.musicplayer.PlaylistManager
 import com.polymath.musicplayer.model.OnlineSong
 import kotlinx.coroutines.Dispatchers
@@ -126,7 +125,8 @@ class AiMusicFragment : Fragment() {
 
         lifecycleScope.launch {
             try {
-                val base = ApiClient.getServerUrl().removeSuffix("/")
+                // Render's deployed image lacks /ai/* — divert AI traffic to the tunnel
+                val base = com.polymath.musicplayer.ServerConfig.aiBaseUrl(requireContext()).removeSuffix("/")
                 val body = JSONObject().apply {
                     put("question", q)
                     put("history", org.json.JSONArray().apply {
@@ -190,7 +190,6 @@ class AiMusicFragment : Fragment() {
                         val t = tracks!!.getJSONObject(i3)
                         val b = t.optDouble("bpm", 0.0)
                         if (b > 0) PlayerState.registerBpm(t.optString("videoId"), b.toFloat())
-                        items[items.indexOfFirst { it is Track && it.song.videoId == t.optString("videoId") }]
                     }
 
                     if (djPending) {
@@ -231,7 +230,8 @@ class AiMusicFragment : Fragment() {
 
         lifecycleScope.launch {
             try {
-                val base = ApiClient.getServerUrl().removeSuffix("/")
+                // Render's deployed image lacks /ai/* — divert AI traffic to the tunnel
+                val base = com.polymath.musicplayer.ServerConfig.aiBaseUrl(requireContext()).removeSuffix("/")
                 val body = JSONObject().apply {
                     put("deviceId", deviceId)
                     put("limit", 8)

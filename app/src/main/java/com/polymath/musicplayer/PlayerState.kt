@@ -113,8 +113,8 @@ object PlayerState {
                 ApiClient.setServer(host, port, isHttps)
                 CrashLogger.log("PlayerState", extra = "Server resolved: ${ApiClient.getServerUrl()}")
             } catch (e: Exception) {
-                CrashLogger.log("PlayerState", extra = "Server resolution failed: ${e.message}, falling back")
-                ApiClient.resolveServer()
+                CrashLogger.log("PlayerState", extra = "Server resolution failed: ${e.message}")
+                ServerConfig.invalidate()
             }
         }
     }
@@ -343,7 +343,7 @@ object PlayerState {
             val maxRetries = 2
             for (attempt in 1..maxRetries) {
                 try {
-                    val baseUrl = ApiClient.getServerUrl()
+                    val baseUrl = ServerConfig.baseUrl()
                     val streamUrl = "$baseUrl/stream?id=$videoId"
                     val request = Request.Builder().url(streamUrl).build()
                     val response = httpClient.newCall(request).execute()
@@ -375,7 +375,7 @@ object PlayerState {
                 }
             }
             CrashLogger.logPlayer("resolveFailed", error = "${lastError?.javaClass?.simpleName}: ${lastError?.message}")
-            val fallback = "${ApiClient.getServerUrl()}/proxy?id=$videoId"
+            val fallback = "${ServerConfig.baseUrl()}/proxy?id=$videoId"
             mainHandler.post { callback(fallback) }
         }.start()
     }
@@ -745,12 +745,12 @@ object PlayerState {
         val current = _currentSong ?: return
         CrashLogger.log("PlayerState", extra = "Autoplay: building personalized extension")
 
-        val ctx = appContext
-        if (ctx == null) { fallbackSearchSimilar(current); return }
+        val ctx = appContext ?: run { fallbackSearchSimilar(current); return }
         AppScope.scope.launch {
             // Smart path first: taste-based recommendations from the cloud profile.
             try {
-                val base = ApiClient.getServerUrl()
+                // Render's deployed image lacks /ai/* — divert AI traffic to the tunnel
+                val base = ServerConfig.aiBaseUrl(ctx)
                 val body = JSONObject().apply {
                     put("deviceId", SyncManager.deviceId(ctx))
                     put("limit", 8)
@@ -848,7 +848,8 @@ object PlayerState {
         
         AppScope.scope.launch {
             try {
-                val baseUrl = ApiClient.getServerUrl()
+                val appCtx = appContext ?: return@launch
+                val baseUrl = ServerConfig.getBaseUrl(appCtx)
                 val searchUrl = "$baseUrl/search?q=${java.net.URLEncoder.encode(query, "UTF-8")}"
                 val request = Request.Builder().url(searchUrl)
                     .header("ngrok-skip-browser-warning", "true")

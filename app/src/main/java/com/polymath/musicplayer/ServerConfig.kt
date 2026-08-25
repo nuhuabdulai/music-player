@@ -13,6 +13,7 @@ object ServerConfig {
     private var resolvedUrl: String? = null
     private const val PREFS_NAME = "server_config"
     private const val KEY_CUSTOM_URL = "custom_server_url"
+    private const val KEY_LAN_IPS = "server_lan_ips"
 
     // Primary public host: stable cloud deployment on a real domain.
     private val RENDER_URL = "https://dhapes-music-server.onrender.com"
@@ -21,11 +22,25 @@ object ServerConfig {
     // machine staying online — too fragile to be the primary production backend.
     private val NGROK_FALLBACK_URL = "https://finisher-coke-oppose.ngrok-free.dev"
 
-    private val localCandidates = listOf(
+    // Fallback LAN hosts probed when no override is configured. Extendable via
+    // the server_lan_ips preference (comma-separated) — useful after a router
+    // re-assigns the server's address.
+    private val defaultLocalCandidates = listOf(
         "127.0.0.1",
         "192.168.0.242",
         "192.168.0.148"
     )
+
+    private fun localCandidates(context: Context): List<String> {
+        val configured = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAN_IPS, null)
+            ?.split(',')
+            ?.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+            .orEmpty()
+        if (configured.isEmpty()) return defaultLocalCandidates
+        // 127.0.0.1 stays first so `adb reverse tcp:3847 tcp:3847` keeps working over USB
+        return (listOf("127.0.0.1") + configured.filter { it != "127.0.0.1" }).distinct()
+    }
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -66,8 +81,9 @@ object ServerConfig {
         CrashLogger.log("ServerConfig", extra = "Starting server resolution...")
 
         // 1. Try local candidates first (fastest when on same network as server)
-        CrashLogger.log("ServerConfig", extra = "Trying local candidates: $localCandidates")
-        val localDeferred = localCandidates.map { host ->
+        val candidates = localCandidates(context)
+        CrashLogger.log("ServerConfig", extra = "Trying local candidates: $candidates")
+        val localDeferred = candidates.map { host ->
             CoroutineScope(Dispatchers.IO).async {
                 val url = "http://$host:3847"
                 try {
@@ -156,8 +172,18 @@ object ServerConfig {
      * (LAN fastest, cloud fallbacks last). Used by AppUpdater so a release is
      * downloadable even when this device can't reach the home network.
      */
-    fun updateCandidates(): List<String> =
-        localCandidates.map { "http://$it:3847" } + listOf(RENDER_URL, NGROK_FALLBACK_URL)
+    fun updateCandidates(context: Context): List<String> =
+        localCandidates(context).map { "http://$it:3847" } + listOf(RENDER_URL, NGROK_FALLBACK_URL)
 
     fun baseUrl(): String = resolvedUrl ?: RENDER_URL
+
+    /**
+     * Base URL for the /ai/* endpoints. The deployed Render image predates
+     * those routes and answers 404, so when general resolution lands on
+     * Render, AI traffic diverts to the home tunnel which serves them.
+     */
+    suspend fun aiBaseUrl(context: Context): String {
+        val base = getBaseUrl(context)
+        return if (base.contains("onrender.com")) NGROK_FALLBACK_URL else base
+    }
 }
