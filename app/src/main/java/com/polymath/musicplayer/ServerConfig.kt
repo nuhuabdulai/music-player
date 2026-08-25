@@ -178,9 +178,10 @@ object ServerConfig {
     fun baseUrl(): String = resolvedUrl ?: RENDER_URL
 
     /**
-     * Base URL for the /ai/* endpoints. The deployed Render image predates
-     * those routes and answers 404, so when general resolution lands on
-     * Render, AI traffic diverts to the home tunnel which serves them.
+     * Base URL for the AI endpoints (/ai/music-ask, /ai/recommend). The
+     * deployed Render image predates those routes and answers 404, so when
+     * general resolution lands on Render, AI traffic diverts to the home
+     * tunnel which serves them.
      */
     suspend fun aiBaseUrl(context: Context): String {
         val base = getBaseUrl(context)
